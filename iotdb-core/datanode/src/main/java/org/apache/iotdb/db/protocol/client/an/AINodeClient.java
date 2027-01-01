@@ -45,7 +45,6 @@ import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.ThriftClient;
 import org.apache.iotdb.commons.client.factory.ThriftClientFactory;
 import org.apache.iotdb.commons.client.property.ThriftClientProperty;
-import org.apache.iotdb.commons.client.sync.SyncThriftClientWithErrorHandler;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.consensus.ConfigRegionId;
@@ -181,8 +180,11 @@ public class AINodeClient implements IAINodeRPCService.Iface, AutoCloseable, Thr
         LOGGER.warn(message, e);
         CURRENT_LOCATION.set(null);
         if (e.getCause() != null && e.getCause() instanceof SSLHandshakeException) {
+          ThriftClient.resolveException(e, this);
           throw e;
         }
+        // Close the failed transport before reconnecting, without evicting other pooled clients.
+        invalidate();
       }
       try {
         TimeUnit.MILLISECONDS.sleep(RETRY_INTERVAL_MS);
@@ -193,6 +195,7 @@ public class AINodeClient implements IAINodeRPCService.Iface, AutoCloseable, Thr
       }
       tryToConnect(property.getConnectionTimeoutMs());
     }
+    invalidate();
     throw new TException(MSG_ALL_RETRY_FAILED);
   }
 
@@ -305,13 +308,7 @@ public class AINodeClient implements IAINodeRPCService.Iface, AutoCloseable, Thr
 
     @Override
     public PooledObject<AINodeClient> makeObject(Integer Integer) throws Exception {
-      return new DefaultPooledObject<>(
-          SyncThriftClientWithErrorHandler.newErrorHandler(
-              AINodeClient.class,
-              AINodeClient.class.getConstructor(
-                  thriftClientProperty.getClass(), clientManager.getClass()),
-              thriftClientProperty,
-              clientManager));
+      return new DefaultPooledObject<>(new AINodeClient(thriftClientProperty, clientManager));
     }
 
     @Override

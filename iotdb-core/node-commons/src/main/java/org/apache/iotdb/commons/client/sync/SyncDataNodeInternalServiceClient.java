@@ -38,11 +38,14 @@ import org.apache.iotdb.rpc.TimeoutChangeableTransport;
 
 import org.apache.commons.pool2.PooledObject;
 import org.apache.commons.pool2.impl.DefaultPooledObject;
+import org.apache.thrift.TBase;
 import org.apache.thrift.TException;
 import org.apache.thrift.transport.TSocket;
 import org.apache.thrift.transport.TTransportException;
 
 import java.net.SocketException;
+
+import static org.apache.iotdb.commons.client.sync.SyncThriftClientWithErrorHandler.executeThriftCall;
 
 public class SyncDataNodeInternalServiceClient extends IDataNodeRPCService.Client
     implements ThriftClient, AutoCloseable {
@@ -146,6 +149,21 @@ public class SyncDataNodeInternalServiceClient extends IDataNodeRPCService.Clien
   }
 
   @Override
+  protected void sendBase(String method, TBase<?, ?> args) throws TException {
+    executeThriftCall(this, method, () -> super.sendBase(method, args));
+  }
+
+  @Override
+  protected void sendBaseOneway(String method, TBase<?, ?> args) throws TException {
+    executeThriftCall(this, method, () -> super.sendBaseOneway(method, args));
+  }
+
+  @Override
+  protected void receiveBase(TBase<?, ?> result, String method) throws TException {
+    executeThriftCall(this, method, () -> super.receiveBase(result, method));
+  }
+
+  @Override
   public void close() {
     clientManager.returnClient(endpoint, this);
   }
@@ -189,13 +207,7 @@ public class SyncDataNodeInternalServiceClient extends IDataNodeRPCService.Clien
     public PooledObject<SyncDataNodeInternalServiceClient> makeObject(TEndPoint endpoint)
         throws Exception {
       return new DefaultPooledObject<>(
-          SyncThriftClientWithErrorHandler.newErrorHandler(
-              SyncDataNodeInternalServiceClient.class,
-              SyncDataNodeInternalServiceClient.class.getConstructor(
-                  thriftClientProperty.getClass(), endpoint.getClass(), clientManager.getClass()),
-              thriftClientProperty,
-              endpoint,
-              clientManager));
+          new SyncDataNodeInternalServiceClient(thriftClientProperty, endpoint, clientManager));
     }
 
     @Override

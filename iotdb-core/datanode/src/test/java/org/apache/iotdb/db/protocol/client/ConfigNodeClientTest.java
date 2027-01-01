@@ -28,6 +28,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TDataPartitionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TDataPartitionTableResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.thrift.transport.TTransport;
 import org.apache.thrift.transport.TTransportException;
 import org.junit.Test;
 
@@ -40,6 +41,7 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -60,6 +62,7 @@ public class ConfigNodeClientTest {
         failure,
         assertThrows(TTransportException.class, () -> client.getDataPartitionTable(request)));
     assertEquals(1, connections.get());
+    verify(client.getTransport()).close();
     verify(service).getDataPartitionTable(request);
   }
 
@@ -78,6 +81,7 @@ public class ConfigNodeClientTest {
 
     assertSame(response, client.getDataPartitionTable(request));
     assertEquals(2, connections.get());
+    verify(client.getTransport(), never()).close();
     verify(service, times(2)).getDataPartitionTable(request);
   }
 
@@ -96,6 +100,7 @@ public class ConfigNodeClientTest {
 
           @Override
           public void connect(TEndPoint endpoint, int timeoutMs) {
+            transport = mock(TTransport.class);
             assertTrue("Unexpected reconnect", connections.incrementAndGet() <= allowedConnections);
           }
         };

@@ -133,6 +133,7 @@ import org.apache.iotdb.udf.api.exception.UDFManagementException;
 import org.antlr.v4.runtime.CommonTokenStream;
 import org.apache.ratis.util.ExitUtils;
 import org.apache.thrift.TException;
+import org.apache.tsfile.external.commons.lang3.exception.ExceptionUtils;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -385,6 +386,23 @@ public class DataNode extends ServerCommandLine implements DataNodeMBean {
     return DataNodeSystemPropertiesHandler.getInstance().isFirstStart();
   }
 
+  static void checkConfigurationPullFailure(Exception failure) throws StartupException {
+    // Borrowing a client and invoking an RPC can wrap the handshake failure at different depths.
+    List<Throwable> causes = ExceptionUtils.getThrowableList(failure);
+    String message;
+    if (causes.stream().anyMatch(SSLHandshakeException.class::isInstance)) {
+      message = DataNodeMiscMessages.CANNOT_SSL_HANDSHAKE_WITH_CN_LEADER;
+    } else if (causes.stream().anyMatch(cause -> cause.getClass() == IOException.class)) {
+      // Invalid store formats raise a plain IOException. Network subclasses remain retryable.
+      message = DataNodeMiscMessages.CANNOT_CONNECT_TO_CN_LEADER;
+    } else {
+      return;
+    }
+    StartupException startupFailure = new StartupException(message);
+    startupFailure.initCause(failure);
+    throw startupFailure;
+  }
+
   /**
    * Pull and check the following system configurations:
    *
@@ -409,14 +427,7 @@ public class DataNode extends ServerCommandLine implements DataNodeMBean {
         break;
       } catch (TException | ClientManagerException e) {
         logger.warn(DataNodeMiscMessages.CANNOT_PULL_SYSTEM_CONFIGURATIONS, e);
-        if (e.getCause() != null && e.getCause().getCause() != null) {
-          Throwable cause = e.getCause().getCause();
-          if (cause instanceof SSLHandshakeException) {
-            throw new StartupException(DataNodeMiscMessages.CANNOT_SSL_HANDSHAKE_WITH_CN_LEADER);
-          } else if (cause.getMessage() != null && cause.getMessage().contains("IOException")) {
-            throw new StartupException(DataNodeMiscMessages.CANNOT_CONNECT_TO_CN_LEADER);
-          }
-        }
+        checkConfigurationPullFailure(e);
         retry--;
       }
 

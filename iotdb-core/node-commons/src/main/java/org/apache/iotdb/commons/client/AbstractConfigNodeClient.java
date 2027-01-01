@@ -283,13 +283,7 @@ public abstract class AbstractConfigNodeClient<C extends AbstractConfigNodeClien
   }
 
   protected final void connectAndSync() throws TException {
-    try {
-      tryToConnect(property.getConnectionTimeoutMs());
-    } catch (TException e) {
-      // Can not connect to each config node
-      syncLatestConfigNodeList();
-      tryToConnect(property.getConnectionTimeoutMs());
-    }
+    connectAndSync(property.getConnectionTimeoutMs());
   }
 
   protected final void connectAndSync(int timeoutMs) throws TException {
@@ -298,7 +292,12 @@ public abstract class AbstractConfigNodeClient<C extends AbstractConfigNodeClien
     } catch (TException e) {
       // Can not connect to each config node
       syncLatestConfigNodeList();
-      tryToConnect(timeoutMs);
+      try {
+        tryToConnect(timeoutMs);
+      } catch (TException failure) {
+        ThriftClient.resolveException(failure, this);
+        throw failure;
+      }
     }
   }
 
@@ -340,6 +339,9 @@ public abstract class AbstractConfigNodeClient<C extends AbstractConfigNodeClien
         exception = e;
       }
     }
+    if (exception != null && exception.getCause() instanceof IOException) {
+      throw new TException(exception.getCause());
+    }
     if (exception != null
         && exception.getCause() != null
         && exception.getCause().getCause() != null
@@ -370,7 +372,9 @@ public abstract class AbstractConfigNodeClient<C extends AbstractConfigNodeClien
 
   @Override
   public void invalidateAll() {
-    clientManager.clear(AbstractConfigNodeInfo.CONFIG_REGION_ID);
+    if (clientManager != null) {
+      clientManager.clear(AbstractConfigNodeInfo.CONFIG_REGION_ID);
+    }
   }
 
   @Override
@@ -444,6 +448,7 @@ public abstract class AbstractConfigNodeClient<C extends AbstractConfigNodeClien
             && transportException.getType() == TTransportException.CORRUPTED_DATA) {
           // Reconnecting cannot repair an invalid/oversized frame. Repeated serialization would
           // retain query memory and eventually hide the original error as a connection failure.
+          ThriftClient.resolveException(e, this);
           throw e;
         }
         final String message =
@@ -456,6 +461,7 @@ public abstract class AbstractConfigNodeClient<C extends AbstractConfigNodeClien
         LOGGER.warn(message, e);
         configLeader = null;
         if (e.getCause() != null && e.getCause() instanceof SSLHandshakeException) {
+          ThriftClient.resolveException(e, this);
           throw e;
         }
       }
@@ -476,6 +482,7 @@ public abstract class AbstractConfigNodeClient<C extends AbstractConfigNodeClien
 
       connectAndSync();
     }
+    invalidate();
     throw new TException(String.format(ConfigMessages.MSG_RECONNECTION_FAIL, getNodeTypeName()));
   }
 

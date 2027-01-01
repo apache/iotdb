@@ -1,7 +1,6 @@
 {
     "dependencies": [
         "at.yawk.lz4:lz4-java",
-        "cglib:cglib",
         "ch.qos.logback:logback-classic",
         "ch.qos.logback:logback-core",
         "com.fasterxml.jackson.core:jackson-annotations",
@@ -95,7 +94,6 @@
         "org.javassist:javassist",
         "org.jline:jline",
         "org.jvnet.mimepull:mimepull",
-        "org.ow2.asm:asm",
         "org.slf4j:slf4j-api",
         "org.tukaani:xz",
         "org.xerial.snappy:snappy-java",

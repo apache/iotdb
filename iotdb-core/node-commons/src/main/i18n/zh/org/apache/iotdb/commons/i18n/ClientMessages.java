@@ -100,8 +100,6 @@ public final class ClientMessages {
   public static final String LOG_MAY_CAUSE_RESOURCE_LEAK_PLEASE_CHECK_YOUR_CODE_DD730191 = "这可能导致资源泄漏，请检查代码。";
   public static final String EXCEPTION_UNSUPPORTED_REQUEST_TYPE_2030CDC7 = "不支持的请求类型 ";
   public static final String EXCEPTION_PLEASE_SET_IT_ASYNCREQUESTMANAGER_INITACTIONMAPBUILDER_0F039A93 = "，请在 AsyncRequestManager::initActionMapBuilder() 中设置";
-  public static final String EXCEPTION_ERROR_CALLING_METHOD_C04E5A63 = "调用方法时出错 ";
-  public static final String EXCEPTION_BECAUSE_ACD0B1C8 = "，原因： ";
   public static final String LOG_PIPE_CONNECTION_TIMEOUT_ADJUSTED_ARG_MS_ARG_MINS_6D126A53 = "Pipe 连接超时已调整为 {} ms（{} mins）";
   public static final String LOG_BODY_SIZE_REQUEST_TOO_LARGE_REQUEST_WILL_SLICED_ORIGIN_REQ_35E73788 = "请求 body 过大，请求将被切片。Origin req: {}-{}。";
   public static final String LOG_REQUEST_BODY_SIZE_ARG_THRESHOLD_ARG_69B1BE00 = "请求 body 大小: {}，阈值: {}";
