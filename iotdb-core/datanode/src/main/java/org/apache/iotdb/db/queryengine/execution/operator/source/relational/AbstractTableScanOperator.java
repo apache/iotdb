@@ -442,9 +442,9 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
   }
 
   /**
-   * Substitutes each VARIANT measurement schema with the device's bound physical scalar type, so
-   * the aligned scan reads the concrete chunks (and their statistics) written for that device. The
-   * scan output is restored into a VARIANT column keeping the device's type tag.
+   * Substitutes each VARIANT measurement schema with the device's actual type, so the aligned scan
+   * reads the scalar chunk stored under it (and its statistics) for that device. The scan output is
+   * restored into a VARIANT column tagging every value with that actual type.
    */
   public static List<IMeasurementSchema> resolveMeasurementSchemas(
       DeviceEntry deviceEntry,
@@ -460,18 +460,18 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
         continue;
       }
       IMeasurementSchema schema = measurementSchemas.get(i);
-      TSDataType physicalType = variantEntry.getVariantColumnType(variantColumnIndex);
-      if (physicalType == TSDataType.UNKNOWN) {
+      TSDataType actualType = variantEntry.getVariantColumnType(variantColumnIndex);
+      if (actualType == TSDataType.UNKNOWN) {
         // The device never bound a type for this VARIANT column (a type is bound on the first
         // non-null write), so the column holds no data and reads as all null. The path schema still
         // needs a concrete scalar type for metadata statistics and column builders, and any scalar
         // behaves the same for an empty column; INT32 is the cheapest fixed-width one.
-        physicalType = TSDataType.INT32;
+        actualType = TSDataType.INT32;
       }
       if (resolved == null) {
         resolved = new ArrayList<>(measurementSchemas);
       }
-      resolved.set(i, new MeasurementSchema(schema.getMeasurementName(), physicalType));
+      resolved.set(i, new MeasurementSchema(schema.getMeasurementName(), actualType));
     }
     return resolved == null ? measurementSchemas : resolved;
   }

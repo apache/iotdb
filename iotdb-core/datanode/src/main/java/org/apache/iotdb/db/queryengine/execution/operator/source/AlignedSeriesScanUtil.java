@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.path.AlignedFullPath;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.parameter.SeriesScanOptions;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
+import org.apache.iotdb.db.storageengine.dataregion.memtable.ReadOnlyMemChunk;
 import org.apache.iotdb.db.storageengine.dataregion.read.reader.common.AlignedDescPriorityMergeReader;
 import org.apache.iotdb.db.storageengine.dataregion.read.reader.common.AlignedPriorityMergeReader;
 import org.apache.iotdb.db.storageengine.dataregion.read.reader.common.DescPriorityMergeReader;
@@ -44,6 +45,12 @@ import java.util.stream.Collectors;
 public class AlignedSeriesScanUtil extends SeriesScanUtil {
 
   private final List<TSDataType> dataTypes;
+
+  // Actual types of the columns in dataTypes, or null when none of them is VARIANT. The logical
+  // type of a VARIANT column is VARIANT while its actual type is the real data type the device
+  // binds to it, e.g. DATE (whose physical storage type is INT32); the scan reads the chunk stored
+  // under that actual type and rebuilds a VariantColumn tagging every value with it.
+  private final List<TSDataType> actualDataTypes;
 
   // only used for limit and offset push down optimizer, if we select all columns from aligned
   // device, we can use statistics to skip.
@@ -72,12 +79,12 @@ public class AlignedSeriesScanUtil extends SeriesScanUtil {
       List<TSDataType> givenDataTypes) {
     super(seriesPath, scanOrder, scanOptions, context);
     isAligned = true;
-    this.dataTypes =
-        givenDataTypes != null
-            ? givenDataTypes
-            : seriesPath.getSchemaList().stream()
-                .map(IMeasurementSchema::getType)
-                .collect(Collectors.toList());
+    List<TSDataType> schemaTypes =
+        seriesPath.getSchemaList().stream()
+            .map(IMeasurementSchema::getType)
+            .collect(Collectors.toList());
+    this.dataTypes = givenDataTypes != null ? givenDataTypes : schemaTypes;
+    this.actualDataTypes = dataTypes.contains(TSDataType.VARIANT) ? schemaTypes : null;
     this.queryAllSensors = queryAllSensors;
     this.ignoreAllNullRows = context.isIgnoreAllNullRows();
   }
@@ -95,6 +102,14 @@ public class AlignedSeriesScanUtil extends SeriesScanUtil {
   @Override
   protected AbstractAlignedTimeSeriesMetadata loadTimeSeriesMetadata(
       TsFileResource resource, boolean isSeq) throws IOException {
+    if (actualDataTypes != null && !resource.isClosed()) {
+      // The unclosed resource builds its mem chunks while generating the metadata below, so the
+      // chunks learn the logical VARIANT output before they materialize their batches.
+      List<ReadOnlyMemChunk> memChunks = resource.getReadOnlyMemChunk(seriesPath);
+      if (memChunks != null) {
+        memChunks.forEach(memChunk -> memChunk.setLogicalDataTypes(dataTypes));
+      }
+    }
     return FileLoaderUtils.loadAlignedTimeSeriesMetadata(
         resource,
         (AlignedFullPath) seriesPath,
@@ -108,6 +123,11 @@ public class AlignedSeriesScanUtil extends SeriesScanUtil {
   @Override
   public List<TSDataType> getTsDataTypeList() {
     return dataTypes;
+  }
+
+  @Override
+  public List<TSDataType> getActualDataTypes() {
+    return actualDataTypes;
   }
 
   @Override

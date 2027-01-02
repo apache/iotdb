@@ -333,6 +333,12 @@ public class ReadOnlyMemChunk {
     return timeValuePairIterator;
   }
 
+  /**
+   * Sets the logical types the chunk builds its batches with (a VARIANT column's logical type is
+   * VARIANT); chunks without VARIANT columns keep their actual types and ignore it.
+   */
+  public void setLogicalDataTypes(List<TSDataType> logicalDataTypes) {}
+
   public MemPointIterator createMemPointIterator(Ordering scanOrder, Filter globalTimeFilter) {
     List<TVList> tvLists = new ArrayList<>(tvListQueryMap.size());
     List<Integer> tvListRowCounts = new ArrayList<>(tvListQueryMap.size());

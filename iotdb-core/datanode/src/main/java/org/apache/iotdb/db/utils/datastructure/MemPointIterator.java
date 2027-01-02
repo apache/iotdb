@@ -22,6 +22,7 @@ package org.apache.iotdb.db.utils.datastructure;
 import org.apache.iotdb.db.queryengine.execution.fragment.QueryContext;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
 
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.TimeRange;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.filter.basic.Filter;
@@ -90,6 +91,8 @@ public abstract class MemPointIterator implements IPointReader {
   public void setStreamingQueryMemChunk(boolean streamingQueryMemChunk) {
     this.streamingQueryMemChunk = streamingQueryMemChunk;
   }
+
+  public void setLogicalDataTypes(List<TSDataType> logicalDataTypes) {}
 
   protected void addTsBlock(TsBlock tsBlock) {
     if (streamingQueryMemChunk) {

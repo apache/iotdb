@@ -729,7 +729,26 @@ public abstract class AlignedTVList extends TVList {
         value.setDouble(roundValueWithGivenPrecision(value.getDouble(), floatPrecision, encoding));
       }
     }
-    return value;
+    return withDataType(value, targetDataType);
+  }
+
+  /**
+   * Restores the actual type tag when a physical carrier collapses it (TIMESTAMP is physically
+   * stored as INT64, STRING/BLOB/OBJECT as TEXT), so a VARIANT column built from this value keeps
+   * the actual type.
+   */
+  private static TsPrimitiveType withDataType(TsPrimitiveType value, TSDataType dataType) {
+    if (value == null || value.getDataType() == dataType) {
+      return value;
+    }
+    return switch (dataType) {
+      case DATE -> new TsPrimitiveType.TsInt(value.getInt(), TSDataType.DATE);
+      case TIMESTAMP -> new TsPrimitiveType.TsLong(value.getLong(), TSDataType.TIMESTAMP);
+      case STRING -> new TsPrimitiveType.TsBinary(value.getBinary(), TSDataType.STRING);
+      case BLOB -> new TsPrimitiveType.TsBinary(value.getBinary(), TSDataType.BLOB);
+      case OBJECT -> new TsPrimitiveType.TsBinary(value.getBinary(), TSDataType.OBJECT);
+      default -> value;
+    };
   }
 
   public void extendColumn(TSDataType dataType) {
@@ -2989,6 +3008,7 @@ public abstract class AlignedTVList extends TVList {
   public class AlignedTVListIterator extends TVListIterator implements AlignedPointReader {
     private final BitMap allValueColDeletedMap;
     private final List<TSDataType> dataTypeList;
+    private List<TSDataType> logicalDataTypes;
     private final List<Integer> columnIndexList;
     private final List<TimeRange> timeColumnDeletion;
     private final List<List<TimeRange>> valueColumnsDeletionList;
@@ -3290,9 +3310,21 @@ public abstract class AlignedTVList extends TVList {
     }
 
     @Override
+    public void setLogicalDataTypes(List<TSDataType> logicalDataTypes) {
+      this.logicalDataTypes = logicalDataTypes;
+    }
+
+    private TsBlockBuilder newTsBlockBuilder(int expectedEntries) {
+      return logicalDataTypes == null
+          ? new TsBlockBuilder(expectedEntries, dataTypeList)
+          : new TsBlockBuilder(expectedEntries, logicalDataTypes, dataTypeList);
+    }
+
+    @Override
     public TsBlock nextBatch() {
       int maxRowCountOfCurrentBatch = Math.min(rows - index, maxNumberOfPointsInPage);
-      TsBlockBuilder builder = new TsBlockBuilder(maxRowCountOfCurrentBatch, dataTypeList);
+      List<TSDataType> logicalTypes = logicalDataTypes != null ? logicalDataTypes : dataTypeList;
+      TsBlockBuilder builder = newTsBlockBuilder(maxRowCountOfCurrentBatch);
       // Time column
       TimeColumnBuilder timeBuilder = builder.getTimeColumnBuilder();
 
@@ -3453,11 +3485,10 @@ public abstract class AlignedTVList extends TVList {
         // if exist all null rows, at most have validRowCount - 1 valid rows
         // When rebuilding TsBlock, pushDownFilter and paginationController are also processed.
         tsBlock =
-            reBuildTsBlock(hasAnyNonNullValue, validRowCount, dataTypeList, tsBlock, isVerbose);
+            reBuildTsBlock(hasAnyNonNullValue, validRowCount, logicalTypes, tsBlock, isVerbose);
       } else if (pushDownFilter != null) {
         TsBlockBuilder tsBlockBuilder =
-            new TsBlockBuilder(
-                Math.min(maxNumberOfPointsInPage, tsBlock.getPositionCount()), dataTypeList);
+            newTsBlockBuilder(Math.min(maxNumberOfPointsInPage, tsBlock.getPositionCount()));
 
         // record the filtered rows if verbose is specified
         tsBlock =
@@ -3488,10 +3519,11 @@ public abstract class AlignedTVList extends TVList {
         TypeServices.ArrayValueColumnWriter valueWriter) {
       int arrayIndex = originRowIndex / ARRAY_SIZE;
       int elementIndex = originRowIndex % ARRAY_SIZE;
+      List<TSDataType> logicalTypes = logicalDataTypes != null ? logicalDataTypes : dataTypeList;
+      TSDataType targetDataType = logicalTypes.get(columnIndex);
       TSDataType sourceDataType = dataTypes.get(validColumnIndex);
-      TSDataType targetDataType = dataTypeList.get(columnIndex);
       TSEncoding encoding = encodingList == null ? null : encodingList.get(columnIndex);
-      if (sourceDataType == targetDataType) {
+      if (targetDataType == TSDataType.VARIANT || sourceDataType == targetDataType) {
         valueWriter.write(
             valueBuilder,
             values.get(validColumnIndex).get(arrayIndex),
@@ -3534,7 +3566,7 @@ public abstract class AlignedTVList extends TVList {
                     s -> this.getQueryContext().getQueryStatistics().addFilteredRowsOfRowLevel(s))
                 : pushDownFilter.satisfyTsBlock(hasAnyNonNullValue, previousTsBlock);
       }
-      TsBlockBuilder builder = new TsBlockBuilder(previousValidRowCount - 1, tsDataTypeList);
+      TsBlockBuilder builder = newTsBlockBuilder(previousValidRowCount - 1);
       TimeColumnBuilder timeColumnBuilder = builder.getTimeColumnBuilder();
       Column timeColumn = previousTsBlock.getTimeColumn();
       int stopIndex = previousValidRowCount;

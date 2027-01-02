@@ -48,6 +48,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
+import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTestUnordered;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -161,6 +163,65 @@ public class IoTDBVariantWriteIT {
     assertEquals(
         expectedTemps,
         IoTDBVariantInsertValuesIT.readPoints(DATABASE, "mixed", "temp", TSDataType.INT32));
+  }
+
+  private static final String[] freshSqls =
+      new String[] {
+        "CREATE TABLE fresh(d STRING TAG, v VARIANT FIELD, x INT32 FIELD)",
+        "INSERT INTO fresh(time,d,v,x) VALUES "
+            + "(1,'a',7,7),(2,'a',42,42),(3,'b',2147483648,8),(4,'a',NULL,9),(5,'c',NULL,10),"
+            + "(6,'e','hello',11),(7,'f',1.5,12)"
+      };
+
+  @Test
+  public void testQueryVariantBeforeAndAfterFlush() throws Exception {
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE);
+      for (String sql : freshSqls) {
+        statement.execute(sql);
+      }
+    }
+    // MemTable read path
+    assertFreshQueries();
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE);
+      statement.execute("FLUSH");
+    }
+    // flushed TsFile read path
+    assertFreshQueries();
+  }
+
+  private static void assertFreshQueries() {
+    tableResultSetEqualTestUnordered(
+        "SELECT d,v,x FROM fresh",
+        new String[] {"d", "v", "x"},
+        new String[] {
+          "a,7,7,",
+          "a,42,42,",
+          "a,null,9,",
+          "b,2147483648,8,",
+          "c,null,10,",
+          "e,hello,11,",
+          "f,1.5,12,"
+        },
+        DATABASE);
+    tableResultSetEqualTest(
+        "SELECT COUNT(v) AS cv, COUNT(x) AS cx FROM fresh",
+        new String[] {"cv", "cx"},
+        new String[] {"5,7,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "SELECT SUM(v) AS sv FROM fresh WHERE d='a'",
+        new String[] {"sv"},
+        new String[] {"49.0,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "SELECT MIN(v) AS mn, MAX(v) AS mx, AVG(v) AS av FROM fresh WHERE d='a'",
+        new String[] {"mn", "mx", "av"},
+        new String[] {"7,42,24.5,"},
+        DATABASE);
   }
 
   private static Set<Point> points(String table) throws Exception {
