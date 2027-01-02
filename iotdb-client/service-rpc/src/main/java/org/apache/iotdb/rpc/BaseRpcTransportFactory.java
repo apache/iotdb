@@ -126,9 +126,44 @@ public class BaseRpcTransportFactory extends TTransportFactory {
     return inner.getTransport(transport);
   }
 
-  public TTransport getTransport(String ip, int port, int timeout) throws TTransportException {
+  public TTransport getTransport(
+      String ip,
+      int port,
+      int socketTimeout,
+      int connectTimeout,
+      String trustStore,
+      String trustStorePwd,
+      String keyStore,
+      String keyStorePwd,
+      String sslProtocol)
+      throws TTransportException {
+    if (!hasText(trustStore) && !hasText(keyStore)) {
+      throw new TTransportException(
+          TTransportException.NOT_OPEN,
+          "Either one of the KeyStore or TrustStore must be set for SSLTransportParameters");
+    }
     return inner.getTransport(
-        new TSocket(TConfigurationConst.defaultTConfiguration, ip, port, timeout));
+        RpcSslUtils.createClientSocket(
+            ip,
+            port,
+            socketTimeout,
+            connectTimeout,
+            keyStore,
+            keyStorePwd,
+            trustStore,
+            trustStorePwd,
+            sslProtocol));
+  }
+
+  public TTransport getTransport(String ip, int port, int timeout) throws TTransportException {
+    return getTransport(ip, port, timeout, timeout);
+  }
+
+  public TTransport getTransport(String ip, int port, int socketTimeout, int connectTimeout)
+      throws TTransportException {
+    return inner.getTransport(
+        new TSocket(
+            TConfigurationConst.defaultTConfiguration, ip, port, socketTimeout, connectTimeout));
   }
 
   public static boolean isUseSnappy() {

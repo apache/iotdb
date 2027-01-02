@@ -4074,6 +4074,16 @@ public class SessionPool implements ISessionPool {
       return this;
     }
 
+    /**
+     * Sets the timeout for establishing the TCP connection in milliseconds. This timeout does not
+     * limit socket reads while executing queries; query timeouts are controlled by {@link
+     * #queryTimeoutInMs(long)} and per-statement timeouts.
+     *
+     * @param connectionTimeoutInMs the TCP connection timeout in milliseconds; 0 disables the
+     *     timeout.
+     * @return the current {@link Builder} instance.
+     * @defaultValue 0 (no timeout)
+     */
     public Builder connectionTimeoutInMs(int connectionTimeoutInMs) {
       this.connectionTimeoutInMs = connectionTimeoutInMs;
       return this;

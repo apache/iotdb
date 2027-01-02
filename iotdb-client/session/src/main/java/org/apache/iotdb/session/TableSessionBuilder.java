@@ -317,9 +317,12 @@ public class TableSessionBuilder extends AbstractSessionBuilder {
   }
 
   /**
-   * Sets the connection timeout in milliseconds.
+   * Sets the timeout for establishing the TCP connection in milliseconds. This timeout does not
+   * limit socket reads while executing queries; query timeouts are controlled by {@link
+   * #queryTimeoutInMs(long)} and per-statement timeouts.
    *
-   * @param connectionTimeoutInMs the connection timeout in milliseconds.
+   * @param connectionTimeoutInMs the TCP connection timeout in milliseconds; 0 disables the
+   *     timeout.
    * @return the current {@link TableSessionBuilder} instance.
    * @defaultValue 0 (no timeout)
    */

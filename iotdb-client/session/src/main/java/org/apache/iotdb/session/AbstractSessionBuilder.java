@@ -43,7 +43,10 @@ public abstract class AbstractSessionBuilder {
   public int thriftDefaultBufferSize = SessionConfig.DEFAULT_INITIAL_BUFFER_CAPACITY;
   public int thriftMaxFrameSize = SessionConfig.DEFAULT_MAX_FRAME_SIZE;
   public int thriftMaxReusableBufferSize = Integer.MAX_VALUE;
+
+  /** TCP connect timeout in milliseconds; does not limit socket reads during queries. */
   public int connectionTimeoutInMs = SessionConfig.DEFAULT_CONNECTION_TIMEOUT_MS;
+
   // this field only take effect in write request, nothing to do with any other type requests,
   // like query, load and so on.
   // if set to true, it means that we may redirect the write request to its corresponding leader

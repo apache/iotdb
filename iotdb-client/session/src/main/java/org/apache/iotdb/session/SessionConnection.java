@@ -225,6 +225,7 @@ public class SessionConnection {
             transportFactory.getTransport(
                 endPoint.getIp(),
                 endPoint.getPort(),
+                0,
                 session.connectionTimeoutInMs,
                 trustStore,
                 trustStorePwd,
@@ -235,7 +236,7 @@ public class SessionConnection {
         transport =
             transportFactory.getTransport(
                 // as there is a try-catch already, we do not need to use TSocket.wrap
-                endPoint.getIp(), endPoint.getPort(), session.connectionTimeoutInMs);
+                endPoint.getIp(), endPoint.getPort(), 0, session.connectionTimeoutInMs);
       }
       if (!transport.isOpen()) {
         transport.open();
