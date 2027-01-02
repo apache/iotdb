@@ -57,6 +57,7 @@ public class LastByAccumulator implements TableAccumulator {
   private final Type xType;
   private final TypeServices.PrimitiveColumnValueSetter xValueSetter;
   private final TypeServices.StatisticsValueSetter xStatisticsValueSetter;
+  private final boolean isVariant;
   private TsPrimitiveType xResult;
   private boolean xIsNull = true;
 
@@ -72,6 +73,7 @@ public class LastByAccumulator implements TableAccumulator {
     this.xType = Type.fromTsDataType(xDataType);
     this.xValueSetter = TypeServices.PRIMITIVE_COLUMN_VALUE_SETTER_SERVICE.call(xType);
     this.xStatisticsValueSetter = TypeServices.STATISTICS_VALUE_SETTER_SERVICE.call(xType);
+    this.isVariant = xDataType == TSDataType.VARIANT;
     this.xResult = xType.getTsPrimitiveType();
   }
 
@@ -245,9 +247,6 @@ public class LastByAccumulator implements TableAccumulator {
     int selectPositionCount = mask.getSelectedPositionCount();
     boolean isSelectAll = mask.isSelectAll();
     int[] selectedPositions = isSelectAll ? null : mask.getSelectedPositions();
-    // keep the candidate local: a fixed-type setter mutates the existing primitive, so the field
-    // is written once per block instead of on every update
-    TsPrimitiveType candidate = xResult;
 
     for (int i = 0; i < selectPositionCount; i++) {
       int position = isSelectAll ? i : selectedPositions[i];
@@ -258,18 +257,24 @@ public class LastByAccumulator implements TableAccumulator {
       boolean isXValueNull = xColumn.isNull(position);
       if (!timeColumn.isNull(position)) {
         if (checkAndUpdateLastTime(isXValueNull, timeColumn.getLong(position)) && !isXValueNull) {
-          candidate = xValueSetter.set(candidate, xColumn, position);
+          setXValue(xColumn, position);
         }
       } else if (checkAndUpdateNullTime(isXValueNull) && !isXValueNull) {
-        candidate = xValueSetter.set(candidate, xColumn, position);
+        setXValue(xColumn, position);
       }
       // Descending inputs may finish within this block after the first valid order time.
       if (hasFinalResult()) {
-        xResult = candidate;
         return;
       }
     }
-    xResult = candidate;
+  }
+
+  private void setXValue(Column xColumn, int position) {
+    if (isVariant) {
+      xResult = xColumn.getTsPrimitiveType(position);
+    } else {
+      xValueSetter.set(xResult, xColumn, position);
+    }
   }
 
   private boolean checkAndUpdateLastTime(boolean isXValueNull, long curTime) {

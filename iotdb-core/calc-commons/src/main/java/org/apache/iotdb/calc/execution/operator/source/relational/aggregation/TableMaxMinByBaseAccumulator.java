@@ -51,6 +51,7 @@ public abstract class TableMaxMinByBaseAccumulator
   private TsPrimitiveType xResult;
   private final Type xType;
   private final TypeServices.PrimitiveColumnValueSetter xValueSetter;
+  private final boolean isVariant;
 
   private boolean xNull = true;
 
@@ -63,6 +64,7 @@ public abstract class TableMaxMinByBaseAccumulator
     this.xResult = xType.getTsPrimitiveType();
     this.yExtremeValue = Type.fromTsDataType(yDataType).getTsPrimitiveType();
     this.xValueSetter = TypeServices.PRIMITIVE_COLUMN_VALUE_SETTER_SERVICE.call(xType);
+    this.isVariant = xDataType == TSDataType.VARIANT;
   }
 
   // Column should be like: | x | y |
@@ -204,7 +206,11 @@ public abstract class TableMaxMinByBaseAccumulator
       xNull = true;
     } else {
       xNull = false;
-      xResult = xValueSetter.set(xResult, xColumn, xIndex);
+      if (isVariant) {
+        xResult = xColumn.getTsPrimitiveType(xIndex);
+      } else {
+        xValueSetter.set(xResult, xColumn, xIndex);
+      }
     }
   }
 

@@ -50,6 +50,7 @@ public class FirstAccumulator implements TableAccumulator {
   protected final Type type;
   private final TypeServices.PrimitiveColumnValueSetter valueSetter;
   private final TypeServices.StatisticsValueSetter statisticsValueSetter;
+  private final boolean isVariant;
   protected TsPrimitiveType firstValue;
   protected long minTime = Long.MAX_VALUE;
   protected boolean initResult = false;
@@ -59,6 +60,7 @@ public class FirstAccumulator implements TableAccumulator {
   public FirstAccumulator(TSDataType seriesDataType, boolean canFinishAfterInit) {
     this.seriesDataType = seriesDataType;
     this.type = Type.fromTsDataType(seriesDataType);
+    this.isVariant = seriesDataType == TSDataType.VARIANT;
     this.firstValue = type.getTsPrimitiveType();
     this.valueSetter = TypeServices.PRIMITIVE_COLUMN_VALUE_SETTER_SERVICE.call(type);
     this.statisticsValueSetter = TypeServices.STATISTICS_VALUE_SETTER_SERVICE.call(type);
@@ -148,9 +150,6 @@ public class FirstAccumulator implements TableAccumulator {
     int selectPositionCount = mask.getSelectedPositionCount();
     boolean isSelectAll = mask.isSelectAll();
     int[] selectedPositions = isSelectAll ? null : mask.getSelectedPositions();
-    // keep the candidate local: a fixed-type setter mutates the existing primitive, so the field
-    // is written once per block instead of on every update
-    TsPrimitiveType candidate = firstValue;
 
     for (int i = 0; i < selectPositionCount; i++) {
       int position = isSelectAll ? i : selectedPositions[i];
@@ -160,17 +159,23 @@ public class FirstAccumulator implements TableAccumulator {
 
       if (!timeColumn.isNull(position)) {
         if (checkAndUpdateFirstTime(timeColumn.getLong(position))) {
-          candidate = valueSetter.set(candidate, valueColumn, position);
+          setValue(valueColumn, position);
         }
         if (canFinishAfterInit) {
-          firstValue = candidate;
           return;
         }
       } else if (checkAndUpdateNullTime()) {
-        candidate = valueSetter.set(candidate, valueColumn, position);
+        setValue(valueColumn, position);
       }
     }
-    firstValue = candidate;
+  }
+
+  private void setValue(Column valueColumn, int position) {
+    if (isVariant) {
+      firstValue = valueColumn.getTsPrimitiveType(position);
+    } else {
+      valueSetter.set(firstValue, valueColumn, position);
+    }
   }
 
   @Override

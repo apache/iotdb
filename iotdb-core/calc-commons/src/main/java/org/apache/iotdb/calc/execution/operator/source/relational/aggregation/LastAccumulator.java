@@ -51,6 +51,7 @@ public class LastAccumulator implements TableAccumulator, TypeServices.LastValue
   private final TypeServices.PrimitiveColumnValueSetter valueSetter;
   private final TypeServices.StatisticsValueSetter statisticsValueSetter;
   private final TypeServices.LastValueDeserializer valueDeserializer;
+  private final boolean isVariant;
   protected TsPrimitiveType lastValue;
   protected long maxTime = Long.MIN_VALUE;
   protected boolean initResult = false;
@@ -59,6 +60,7 @@ public class LastAccumulator implements TableAccumulator, TypeServices.LastValue
   public LastAccumulator(TSDataType seriesDataType) {
     this.seriesDataType = seriesDataType;
     this.type = Type.fromTsDataType(seriesDataType);
+    this.isVariant = seriesDataType == TSDataType.VARIANT;
     this.lastValue = type.getTsPrimitiveType();
     this.valueSetter = TypeServices.PRIMITIVE_COLUMN_VALUE_SETTER_SERVICE.call(type);
     this.statisticsValueSetter = TypeServices.STATISTICS_VALUE_SETTER_SERVICE.call(type);
@@ -154,9 +156,6 @@ public class LastAccumulator implements TableAccumulator, TypeServices.LastValue
     int selectPositionCount = mask.getSelectedPositionCount();
     boolean isSelectAll = mask.isSelectAll();
     int[] selectedPositions = isSelectAll ? null : mask.getSelectedPositions();
-    // keep the candidate local: a fixed-type setter mutates the existing primitive, so the field
-    // is written once per block instead of on every update
-    TsPrimitiveType candidate = lastValue;
 
     for (int i = 0; i < selectPositionCount; i++) {
       int position = isSelectAll ? i : selectedPositions[i];
@@ -166,18 +165,24 @@ public class LastAccumulator implements TableAccumulator, TypeServices.LastValue
 
       if (!timeColumn.isNull(position)) {
         if (checkAndUpdateLastTime(timeColumn.getLong(position))) {
-          candidate = valueSetter.set(candidate, valueColumn, position);
+          setValue(valueColumn, position);
         }
       } else if (checkAndUpdateNullTime()) {
-        candidate = valueSetter.set(candidate, valueColumn, position);
+        setValue(valueColumn, position);
       }
       // Descending inputs may finish within this block after the first valid order time.
       if (hasFinalResult()) {
-        lastValue = candidate;
         return;
       }
     }
-    lastValue = candidate;
+  }
+
+  private void setValue(Column valueColumn, int position) {
+    if (isVariant) {
+      lastValue = valueColumn.getTsPrimitiveType(position);
+    } else {
+      valueSetter.set(lastValue, valueColumn, position);
+    }
   }
 
   @Override

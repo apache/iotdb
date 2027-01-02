@@ -1008,50 +1008,27 @@ public class TypeServices {
             return columnBuilder.build();
           };
 
-  /**
-   * Copies a column value into a reusable primitive result without boxing. Returns the primitive
-   * holding the value: the same {@code target} for fixed types, or a new concrete primitive for
-   * VARIANT whose logical type may differ between rows, so callers must use the returned reference.
-   */
+  /** Copies a column value into a reusable primitive result without boxing. */
   public static final TypeService<PrimitiveColumnValueSetter>
       PRIMITIVE_COLUMN_VALUE_SETTER_SERVICE =
           type ->
               switch (type.getTypeEnum()) {
                 case INT32, DATE ->
-                    (target, column, position) -> {
-                      target.setInt(type.getInt(column, position));
-                      return target;
-                    };
+                    (target, column, position) -> target.setInt(type.getInt(column, position));
                 case INT64, TIMESTAMP ->
-                    (target, column, position) -> {
-                      target.setLong(type.getLong(column, position));
-                      return target;
-                    };
+                    (target, column, position) -> target.setLong(type.getLong(column, position));
                 case FLOAT ->
-                    (target, column, position) -> {
-                      target.setFloat(type.getFloat(column, position));
-                      return target;
-                    };
+                    (target, column, position) -> target.setFloat(type.getFloat(column, position));
                 case DOUBLE ->
-                    (target, column, position) -> {
-                      target.setDouble(type.getDouble(column, position));
-                      return target;
-                    };
+                    (target, column, position) ->
+                        target.setDouble(type.getDouble(column, position));
                 case BOOLEAN ->
-                    (target, column, position) -> {
-                      target.setBoolean(type.getBoolean(column, position));
-                      return target;
-                    };
+                    (target, column, position) ->
+                        target.setBoolean(type.getBoolean(column, position));
                 case TEXT, STRING, BLOB, OBJECT ->
-                    (target, column, position) -> {
-                      target.setBinary(type.getBinary(column, position));
-                      return target;
-                    };
-                case VARIANT ->
-                    // Each row keeps its own logical type, so replace the target with the row
-                    // value.
-                    (target, column, position) -> column.getTsPrimitiveType(position);
-                case ROW, UNKNOWN, VECTOR ->
+                    (target, column, position) ->
+                        target.setBinary(type.getBinary(column, position));
+                case VARIANT, ROW, UNKNOWN, VECTOR ->
                     (target, column, position) -> {
                       throw new UnSupportedDataTypeException(
                               CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
@@ -5620,7 +5597,7 @@ public class TypeServices {
 
   @FunctionalInterface
   public interface PrimitiveColumnValueSetter {
-    TsPrimitiveType set(TsPrimitiveType target, Column column, int position);
+    void set(TsPrimitiveType target, Column column, int position);
   }
 
   /**
