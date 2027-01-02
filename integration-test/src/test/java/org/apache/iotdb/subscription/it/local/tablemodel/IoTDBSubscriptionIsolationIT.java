@@ -40,6 +40,7 @@ import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
 import java.util.Properties;
+import java.util.UUID;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({TableLocalStandaloneIT.class})
@@ -202,5 +203,48 @@ public class IoTDBSubscriptionIsolationIT extends AbstractSubscriptionLocalIT {
 
     treeConsumer.close();
     tableConsumer.close();
+  }
+
+  @Test
+  public void testTableConsumerCanSubscribeImmediatelyAfterOpening() throws Exception {
+    final String suffix = UUID.randomUUID().toString().substring(0, 8);
+    final String topicName = "table_topic_" + suffix;
+    final String consumerGroupId = "table_group_" + suffix;
+    final String consumerId = "table_consumer_" + suffix;
+    final String host = EnvFactory.getEnv().getIP();
+    final int port = Integer.parseInt(EnvFactory.getEnv().getPort());
+
+    try {
+      try (final ISubscriptionTableSession session =
+          new SubscriptionTableSessionBuilder().host(host).port(port).build()) {
+        session.createTopic(topicName);
+      }
+
+      try (final ISubscriptionTablePullConsumer consumer =
+          new SubscriptionTablePullConsumerBuilder()
+              .host(host)
+              .port(port)
+              .consumerId(consumerId)
+              .consumerGroupId(consumerGroupId)
+              .build()) {
+        consumer.open();
+        consumer.subscribe(topicName);
+
+        try (final ISubscriptionTableSession session =
+            new SubscriptionTableSessionBuilder().host(host).port(port).build()) {
+          Assert.assertEquals(1, session.getSubscriptions(topicName).size());
+          Assert.assertEquals(
+              consumerGroupId,
+              session.getSubscriptions(topicName).iterator().next().getConsumerGroupId());
+        }
+
+        consumer.unsubscribe(topicName);
+      }
+    } finally {
+      try (final ISubscriptionTableSession session =
+          new SubscriptionTableSessionBuilder().host(host).port(port).build()) {
+        session.dropTopicIfExists(topicName);
+      }
+    }
   }
 }

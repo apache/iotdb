@@ -212,18 +212,46 @@ public class SubscriptionTopicAgentTest {
       clientConsumerAttributes.put(
           ConsumerConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TREE_VALUE);
       final ConsumerConfig clientConsumerConfig = new ConsumerConfig(clientConsumerAttributes);
+      final boolean tableModel = SubscriptionAgent.consumer().isTableModel(consumerGroupId);
 
       Assert.assertEquals(
           TSStatusCode.SUBSCRIPTION_OWNER_REQUIRED.getStatusCode(),
-          agent.checkTopicOwner(clientConsumerConfig, topicName).getCode());
+          agent.checkTopicOwner(clientConsumerConfig, topicName, tableModel).getCode());
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(),
           agent
-              .checkTopicReadPermissions("root", clientConsumerConfig, List.of(topicName))
+              .checkTopicReadPermissions(
+                  "root", clientConsumerConfig, List.of(topicName), tableModel)
               .getCode());
     } finally {
       SubscriptionAgent.consumer().handleDropConsumerGroup(consumerGroupId);
     }
+  }
+
+  @Test
+  public void testResolvedTableModelChecksPermissionWhenConsumerMetadataIsMissing() {
+    final SubscriptionTopicAgent agent = new SubscriptionTopicAgent();
+    final String consumerGroupId = "table-group-" + UUID.randomUUID();
+    final ConsumerConfig consumerConfig =
+        new ConsumerConfig(
+            Map.of(
+                ConsumerConstant.CONSUMER_ID_KEY,
+                "consumer-" + UUID.randomUUID(),
+                ConsumerConstant.CONSUMER_GROUP_ID_KEY,
+                consumerGroupId,
+                ConsumerConstant.SQL_DIALECT_KEY,
+                SystemConstant.SQL_DIALECT_TABLE_VALUE));
+    Assert.assertFalse(SubscriptionAgent.consumer().containsConsumerGroup(consumerGroupId));
+    Assert.assertNull(
+        agent.handleSingleTopicMetaChanges(
+            createTableTopicMeta("column_name = \"temperature\"", "db", "t1")));
+
+    Assert.assertEquals(
+        TSStatusCode.NO_PERMISSION.getStatusCode(),
+        agent
+            .checkTopicReadPermissions(
+                "unauthorized-" + UUID.randomUUID(), consumerConfig, List.of("topic"), true)
+            .getCode());
   }
 
   public void testReadPermissionPathsUseEffectiveSourceBackdoor() throws Exception {
