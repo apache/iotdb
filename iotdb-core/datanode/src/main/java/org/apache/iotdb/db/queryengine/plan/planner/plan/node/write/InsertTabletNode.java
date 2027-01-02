@@ -857,16 +857,8 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
         }
 
         size += Byte.BYTES;
-        final BitMap bitMap = getBitMapIfPresent(i);
-        if (bitMap != null) {
-          BitMap partBitMap = new BitMap(rowNumInRange);
-          int copiedLength = 0;
-          for (int[] range : rangeList) {
-            int len = range[1] - range[0];
-            BitMap.copyOfRange(bitMap, range[0], partBitMap, copiedLength, len);
-            copiedLength += len;
-          }
-          size += partBitMap.getByteArray().length;
+        if (getBitMapIfPresent(i) != null) {
+          size += BitMap.getSizeOfBytes(rowNumInRange);
         }
       }
     }
@@ -968,14 +960,7 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
           buffer.put(BytesUtils.boolToByte(false));
         } else {
           buffer.put(BytesUtils.boolToByte(true));
-          BitMap partBitMap = new BitMap(rowNumInRange);
-          int copiedLength = 0;
-          for (int[] startEnd : rangeList) {
-            int len = startEnd[1] - startEnd[0];
-            BitMap.copyOfRange(bitMap, startEnd[0], partBitMap, copiedLength, len);
-            copiedLength += len;
-          }
-          buffer.put(partBitMap.getByteArray());
+          WALWriteUtils.writeBitMapRanges(bitMap, rangeList, rowNumInRange, buffer);
         }
       }
     }

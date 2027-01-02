@@ -27,9 +27,11 @@ import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
+import java.util.List;
 import java.util.Map;
 
 /** Like {@link org.apache.tsfile.utils.ReadWriteIOUtils}. */
@@ -46,6 +48,12 @@ public class WALWriteUtils {
   private WALWriteUtils() {}
 
   /** Write a byte to byteBuffer according to flag. If flag is true, write 1, else write 0. */
+  public static int write(boolean flag, IWALByteBufferView buffer) {
+    buffer.put(flag ? (byte) 1 : (byte) 0);
+    return BOOLEAN_LEN;
+  }
+
+  /** Boxed variant kept for callers that may pass a null flag. */
   public static int write(Boolean flag, IWALByteBufferView buffer) {
     byte a;
     if (Boolean.TRUE.equals(flag)) {
@@ -201,6 +209,63 @@ public class WALWriteUtils {
       }
     }
     return len;
+  }
+
+  /**
+   * Writes the bits of {@code bitMap} selected by {@code rangeList} to {@code buffer}, concatenated
+   * in range order and packed least-significant-bit first. The layout is byte-for-byte identical to
+   * copying each range into a new {@link BitMap} of {@code rowNumInRange} bits via {@link
+   * BitMap#copyOfRange} and writing its byte array, but whole aligned runs are copied directly from
+   * the source and no temporary bitmap or concatenated byte array is allocated.
+   *
+   * @param bitMap source bitmap
+   * @param rangeList ranges to write, each {@code {start, end}} with {@code start <= end}
+   * @param rowNumInRange sum of range lengths, i.e. the number of bits written
+   * @param buffer destination WAL buffer
+   */
+  public static void writeBitMapRanges(
+      BitMap bitMap, List<int[]> rangeList, int rowNumInRange, IWALByteBufferView buffer) {
+    final byte[] source = bitMap.getByteArray();
+    final int sourceSize = bitMap.getSize();
+    int pending = 0;
+    int pendingBits = 0;
+    for (int[] range : rangeList) {
+      int bitPos = range[0];
+      int end = range[1];
+      if (bitPos < 0 || end < bitPos || end > sourceSize) {
+        throw new IndexOutOfBoundsException(
+            "bitmap range [" + range[0] + ", " + end + ") out of size " + sourceSize);
+      }
+      while (bitPos < end) {
+        if ((bitPos & 7) == 0 && pendingBits == 0) {
+          int wholeBytes = (end - bitPos) >>> 3;
+          if (wholeBytes > 0) {
+            buffer.put(source, bitPos >>> 3, wholeBytes);
+            bitPos += wholeBytes << 3;
+            continue;
+          }
+        }
+        int byteIndex = bitPos >>> 3;
+        int bitOffset = bitPos & 7;
+        int take = Math.min(end - bitPos, Math.min(Byte.SIZE - bitOffset, Byte.SIZE - pendingBits));
+        int chunk = ((source[byteIndex] & 0xFF) >>> bitOffset) & ((1 << take) - 1);
+        pending |= chunk << pendingBits;
+        pendingBits += take;
+        bitPos += take;
+        if (pendingBits == Byte.SIZE) {
+          buffer.put((byte) pending);
+          pending = 0;
+          pendingBits = 0;
+        }
+      }
+    }
+    if (pendingBits > 0) {
+      buffer.put((byte) pending);
+    }
+    // BitMap#getSizeOfBytes always adds one padding byte, even when the bit count is byte-aligned.
+    if ((rowNumInRange & 7) == 0) {
+      buffer.put((byte) 0);
+    }
   }
 
   public static int sizeToWrite(MeasurementSchema measurementSchema) {

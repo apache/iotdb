@@ -21,6 +21,7 @@ package org.apache.iotdb.db.storageengine.dataregion.wal.buffer;
 
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 
 /**
  * This ByteBuffer view provides blocking writing interface for wal to serialize huge object with
@@ -33,6 +34,19 @@ public abstract class IWALByteBufferView extends OutputStream {
 
   /** Like {@link ByteBuffer#put(byte[])}. */
   public abstract void put(byte[] src);
+
+  /**
+   * Like {@link ByteBuffer#put(byte[], int, int)}. The default implementation delegates to {@link
+   * #put(byte[])} after copying the slice; implementations backed by a contiguous buffer should
+   * override it to avoid the copy.
+   */
+  public void put(byte[] src, int offset, int length) {
+    if (offset == 0 && length == src.length) {
+      put(src);
+    } else {
+      put(Arrays.copyOfRange(src, offset, offset + length));
+    }
+  }
 
   /** Like {@link ByteBuffer#putChar(char)}. */
   public abstract void putChar(char value);
@@ -51,6 +65,36 @@ public abstract class IWALByteBufferView extends OutputStream {
 
   /** Like {@link ByteBuffer#putDouble(double)}. */
   public abstract void putDouble(double value);
+
+  /** Writes a fixed-width value followed by its WAL null flag. */
+  public void putIntWithBoolean(int value, boolean flag) {
+    putInt(value);
+    put(flag ? (byte) 1 : (byte) 0);
+  }
+
+  /** Writes a fixed-width value followed by its WAL null flag. */
+  public void putLongWithBoolean(long value, boolean flag) {
+    putLong(value);
+    put(flag ? (byte) 1 : (byte) 0);
+  }
+
+  /** Writes a fixed-width value followed by its WAL null flag. */
+  public void putFloatWithBoolean(float value, boolean flag) {
+    putFloat(value);
+    put(flag ? (byte) 1 : (byte) 0);
+  }
+
+  /** Writes a fixed-width value followed by its WAL null flag. */
+  public void putDoubleWithBoolean(double value, boolean flag) {
+    putDouble(value);
+    put(flag ? (byte) 1 : (byte) 0);
+  }
+
+  /** Writes a boolean value byte followed by its WAL null flag. */
+  public void putByteWithBoolean(byte value, boolean flag) {
+    put(value);
+    put(flag ? (byte) 1 : (byte) 0);
+  }
 
   /** Like {@link ByteBuffer#position()}. */
   public abstract int position();
