@@ -52,9 +52,6 @@
     </modules>
     <properties>
         <subscription.enabled>false</subscription.enabled>
-        <airlift-units.version>1.7</airlift-units.version>
-        <airlift.version>206</airlift.version>
-        <!--airlift-stats.version>235</airlift-stats.version-->
         <antlr4.version>4.13.2</antlr4.version>
         <!-- By default, the argLine is empty-->
         <argLine/>
@@ -338,11 +335,6 @@
                 <groupId>org.apache.ratis</groupId>
                 <artifactId>ratis-thirdparty-misc</artifactId>
                 <version>${ratis-thirdparty-misc.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>io.airlift</groupId>
-                <artifactId>units</artifactId>
-                <version>${airlift-units.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.reflections</groupId>

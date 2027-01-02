@@ -20,7 +20,6 @@
         "commons-cli:commons-cli",
         "commons-codec:commons-codec",
         "commons-logging:commons-logging",
-        "io.airlift:units",
         "io.github.classgraph:classgraph",
         "io.netty:netty-buffer",
         "io.netty:netty-codec",

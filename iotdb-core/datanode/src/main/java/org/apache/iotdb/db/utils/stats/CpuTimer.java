@@ -18,7 +18,7 @@
  */
 package org.apache.iotdb.db.utils.stats;
 
-import io.airlift.units.Duration;
+import org.apache.iotdb.calc.utils.Duration;
 
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;

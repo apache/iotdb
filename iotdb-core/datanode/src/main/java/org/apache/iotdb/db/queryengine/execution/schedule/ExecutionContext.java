@@ -19,10 +19,9 @@
 
 package org.apache.iotdb.db.queryengine.execution.schedule;
 
+import org.apache.iotdb.calc.utils.Duration;
 import org.apache.iotdb.db.queryengine.execution.schedule.task.DriverTask;
 import org.apache.iotdb.db.utils.stats.CpuTimer;
-
-import io.airlift.units.Duration;
 
 /** The execution context of a {@link DriverTask}. */
 public class ExecutionContext {

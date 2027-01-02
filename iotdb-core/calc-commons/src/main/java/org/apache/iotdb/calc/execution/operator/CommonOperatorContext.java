@@ -20,11 +20,11 @@
 package org.apache.iotdb.calc.execution.operator;
 
 import org.apache.iotdb.calc.plan.planner.memory.MemoryReservationManager;
+import org.apache.iotdb.calc.utils.Duration;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.utils.TestOnly;
 
-import io.airlift.units.Duration;
 import org.apache.tsfile.utils.Accountable;
 
 import java.util.Map;

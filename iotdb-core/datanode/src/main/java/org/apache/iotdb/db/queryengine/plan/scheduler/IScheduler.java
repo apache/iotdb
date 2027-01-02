@@ -19,9 +19,8 @@
 
 package org.apache.iotdb.db.queryengine.plan.scheduler;
 
+import org.apache.iotdb.calc.utils.Duration;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInfo;
-
-import io.airlift.units.Duration;
 
 public interface IScheduler {
 
