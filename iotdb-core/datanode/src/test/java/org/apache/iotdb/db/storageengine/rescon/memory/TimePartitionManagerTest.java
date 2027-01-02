@@ -38,6 +38,7 @@ import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
@@ -85,6 +86,23 @@ public class TimePartitionManagerTest {
     TimePartitionInfo timePartitionInfo2 =
         timePartitionManager.getTimePartitionInfo(new DataRegionId(1), 0L);
     assertTrue(timePartitionInfo2.isActive);
+  }
+
+  @Test
+  public void testUpdateAfterFlushingRemovesAlreadyDegradedPartitionInfo() {
+    final DataRegionId dataRegionId = new DataRegionId(999);
+    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
+    Mockito.when(dataRegion.isFlushTimeMapDegraded(10L)).thenReturn(true);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 60L, dataRegion));
+    Assert.assertEquals(
+        60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, Long.BYTES, false);
+
+    Assert.assertNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 10L));
+    Assert.assertEquals(
+        0L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
   }
 
   @Test
@@ -136,6 +154,7 @@ public class TimePartitionManagerTest {
   @Test
   public void testDegradeBeforeStorageEngineRegistration() {
     DataRegion mockDataRegion = Mockito.mock(DataRegion.class);
+    Mockito.when(mockDataRegion.degradeFlushTimeMap(10L)).thenReturn(true);
     DataRegionId dataRegionId = new DataRegionId(999);
     timePartitionManager.registerTimePartitionInfo(
         new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, mockDataRegion));
@@ -159,6 +178,7 @@ public class TimePartitionManagerTest {
     DataRegion regionInStorageEngine = Mockito.mock(DataRegion.class);
     Mockito.when(regionInStorageEngine.getDataRegionIdString()).thenReturn("999");
     DataRegion registeringRegion = Mockito.mock(DataRegion.class);
+    Mockito.when(registeringRegion.degradeFlushTimeMap(10L)).thenReturn(true);
     StorageEngine.getInstance().setDataRegion(dataRegionId, regionInStorageEngine);
     try {
       timePartitionManager.registerTimePartitionInfo(
@@ -185,6 +205,7 @@ public class TimePartitionManagerTest {
     Mockito.doThrow(new IllegalStateException("mock degrade failure"))
         .when(failingDataRegion)
         .degradeFlushTimeMap(10L);
+    Mockito.when(failingDataRegion.degradeFlushTimeMap(11L)).thenReturn(true);
     DataRegionId dataRegionId = new DataRegionId(999);
     timePartitionManager.registerTimePartitionInfo(
         new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, failingDataRegion));
@@ -203,6 +224,72 @@ public class TimePartitionManagerTest {
     // only the memory of the degraded partition is released
     Assert.assertEquals(
         keptInfo.memSize, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+  }
+
+  @Test
+  public void testReentrantDegradeReleasesTimePartitionMemoryOnce() {
+    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
+    final DataRegionId dataRegionId = new DataRegionId(999);
+    final AtomicInteger degradeCallCount = new AtomicInteger();
+    Mockito.when(dataRegion.getDataRegionId()).thenReturn(dataRegionId.getId());
+    Mockito.when(dataRegion.isFlushTimeMapDegraded(10L)).thenReturn(true);
+    Mockito.when(dataRegion.degradeFlushTimeMap(10L))
+        .thenAnswer(
+            invocation -> {
+              if (degradeCallCount.getAndIncrement() == 0) {
+                timePartitionManager.retryDegradeLastFlushTime(dataRegion, 10L);
+                return false;
+              }
+              return true;
+            });
+
+    timePartitionManager.setTimePartitionInfoMemoryThreshold(64L);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 64L, dataRegion));
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(new DataRegionId(1000), 11L, false, Long.MAX_VALUE, 64L));
+
+    timePartitionManager.updateAfterFlushing(new DataRegionId(1000), 11L, 100L, 64L, false);
+
+    Assert.assertNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 10L));
+    Assert.assertNotNull(timePartitionManager.getTimePartitionInfo(new DataRegionId(1000), 11L));
+    Assert.assertEquals(
+        64L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+    Mockito.verify(dataRegion, Mockito.times(2)).degradeFlushTimeMap(10L);
+  }
+
+  @Test
+  public void testReentrantReplacedDegradeReleasesTimePartitionMemoryOnce() {
+    final DataRegionId dataRegionId = new DataRegionId(999);
+    final DataRegion oldDataRegion = Mockito.mock(DataRegion.class);
+    final DataRegion newDataRegion = Mockito.mock(DataRegion.class);
+    final AtomicInteger degradeCallCount = new AtomicInteger();
+    Mockito.when(oldDataRegion.getDataRegionId()).thenReturn(dataRegionId.getId());
+    Mockito.when(oldDataRegion.isFlushTimeMapDegraded(10L))
+        .thenAnswer(invocation -> degradeCallCount.get() >= 3);
+    Mockito.when(oldDataRegion.degradeFlushTimeMap(10L))
+        .thenAnswer(
+            invocation -> {
+              final int callCount = degradeCallCount.incrementAndGet();
+              if (callCount == 2) {
+                timePartitionManager.retryDegradeLastFlushTime(oldDataRegion, 10L);
+                return false;
+              }
+              return callCount >= 3;
+            });
+
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 64L, oldDataRegion));
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0L, newDataRegion));
+    timePartitionManager.setTimePartitionInfoMemoryThreshold(0L);
+
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, 0L, false);
+
+    Assert.assertNotNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 10L));
+    Assert.assertEquals(
+        0L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+    Mockito.verify(oldDataRegion, Mockito.times(3)).degradeFlushTimeMap(10L);
   }
 
   @Test
@@ -234,6 +321,7 @@ public class TimePartitionManagerTest {
   public void testReplacedByAnotherRegionDegradesOldRegion() {
     DataRegionId dataRegionId = new DataRegionId(999);
     DataRegion oldRegion = Mockito.mock(DataRegion.class);
+    Mockito.when(oldRegion.degradeFlushTimeMap(10L)).thenReturn(true);
     DataRegion newRegion = Mockito.mock(DataRegion.class);
     timePartitionManager.registerTimePartitionInfo(
         new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, oldRegion));
@@ -262,6 +350,7 @@ public class TimePartitionManagerTest {
         .when(oldRegion)
         .degradeFlushTimeMap(10L);
     DataRegion newRegion = Mockito.mock(DataRegion.class);
+    Mockito.when(newRegion.degradeFlushTimeMap(10L)).thenReturn(true);
     timePartitionManager.registerTimePartitionInfo(
         new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 0, oldRegion));
     timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, 60L, false);
@@ -396,6 +485,8 @@ public class TimePartitionManagerTest {
     DataRegionId secondId = new DataRegionId(1002);
     DataRegion firstRegion = Mockito.mock(DataRegion.class);
     DataRegion secondRegion = Mockito.mock(DataRegion.class);
+    Mockito.when(firstRegion.degradeFlushTimeMap(10L)).thenReturn(true);
+    Mockito.when(secondRegion.degradeFlushTimeMap(10L)).thenReturn(true);
 
     timePartitionManager.setTimePartitionInfoMemoryThreshold(1_000L);
     timePartitionManager.registerTimePartitionInfo(

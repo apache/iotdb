@@ -243,7 +243,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
-import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -296,7 +295,7 @@ public class DataRegion implements IDataRegionForQuery {
    * closing(Un)SequenceTsFileProcessor, latestTimeForEachDevice, and
    * partitionLatestFlushedTimeForEachDevice)
    */
-  private final ReadWriteLock insertLock = new ReentrantReadWriteLock();
+  private final ReentrantReadWriteLock insertLock = new ReentrantReadWriteLock();
 
   // Accessed only under insertLock's write lock; stopping permanently closes write admission.
   private boolean ioTConsensusWritesStopped;
@@ -393,6 +392,15 @@ public class DataRegion implements IDataRegionForQuery {
   private List<FlushListener> customFlushListeners = Collections.emptyList();
 
   private final ILastFlushTimeMap lastFlushTimeMap;
+
+  // Known design trade-off: retain a version for every partition that has had a flush-time
+  // change for the lifetime of this DataRegion. TimePartitionManager may remove or degrade the
+  // watermark entry while an in-flight write still compares its version snapshot. Retaining the
+  // counter prevents the observed version from resetting and hiding a later change. The
+  // per-partition metadata cost is accepted and released with the DataRegion.
+  private final Map<Long, Long> lastFlushTimeVersionByPartition = new ConcurrentHashMap<>();
+  private final AtomicLong lastFlushTimeVersionEpoch = new AtomicLong();
+  private final Set<Long> pendingFlushTimeMapDegradations = ConcurrentHashMap.newKeySet();
 
   /**
    * Record the insertWriteLock in SG is being hold by which method, it will be empty string if no
@@ -1422,6 +1430,7 @@ public class DataRegion implements IDataRegionForQuery {
       // init map
       long timePartitionId = TimePartitionUtils.getTimePartitionId(insertRowNode.getTime());
       initFlushTimeMap(timePartitionId);
+      flushMarkedProcessorsForTimePartition(timePartitionId);
       insertRowNode.setLastFragment(true);
 
       boolean isSequence =
@@ -1477,158 +1486,228 @@ public class DataRegion implements IDataRegionForQuery {
         : Long.MAX_VALUE;
   }
 
-  private void split(
-      InsertTabletNode insertTabletNode,
-      int loc,
-      int endOffset,
-      Map<Long, List<int[]>[]> splitInfo) {
-    // before is first start point
-    int before = loc;
-    long beforeTime = insertTabletNode.getTimes()[before];
-    // before time partition
-    long beforeTimePartition = TimePartitionUtils.getTimePartitionId(beforeTime);
-    // init flush time map
-    initFlushTimeMap(beforeTimePartition);
-
-    // if is sequence
-    boolean isSequence = false;
-    while (loc < endOffset) {
-      long time = insertTabletNode.getTimes()[loc];
-      final long timePartitionId = TimePartitionUtils.getTimePartitionId(time);
-
-      long lastFlushTime;
-      // judge if we should insert sequence
-      if (timePartitionId != beforeTimePartition) {
-        initFlushTimeMap(timePartitionId);
-        lastFlushTime = getLastFlushTime(timePartitionId, insertTabletNode.getDeviceID(loc));
-        updateSplitInfo(splitInfo, beforeTimePartition, isSequence, new int[] {before, loc});
-        before = loc;
-        beforeTimePartition = timePartitionId;
-        isSequence = time > lastFlushTime;
-      } else if (!isSequence) {
-        lastFlushTime = getLastFlushTime(timePartitionId, insertTabletNode.getDeviceID(loc));
-        if (time > lastFlushTime) {
-          // the same partition and switch to sequence data
-          // insert previous range into unsequence
-          updateSplitInfo(splitInfo, beforeTimePartition, false, new int[] {before, loc});
-          before = loc;
-          isSequence = true;
-        }
-      }
-      // else: the same partition and isSequence not changed, just move the cursor forward
-      loc++;
-    }
-
-    // do not forget last part
-    if (before < loc) {
-      updateSplitInfo(splitInfo, beforeTimePartition, isSequence, new int[] {before, loc});
-    }
+  private long getLastFlushTimeVersion(final long timePartitionId) {
+    return lastFlushTimeVersionByPartition.getOrDefault(timePartitionId, 0L);
   }
 
-  private void updateSplitInfo(
-      Map<Long, List<int[]>[]> splitInfo, long partitionId, boolean isSequence, int[] newRange) {
-    if (newRange[0] >= newRange[1]) {
+  private void incrementLastFlushTimeVersion(final long timePartitionId) {
+    lastFlushTimeVersionByPartition.merge(timePartitionId, 1L, Long::sum);
+    lastFlushTimeVersionEpoch.incrementAndGet();
+  }
+
+  private Map<Long, Long> snapshotLastFlushTimeVersions(final Collection<Long> timePartitionIds) {
+    final Map<Long, Long> versions = new HashMap<>(timePartitionIds.size());
+    for (final long timePartitionId : timePartitionIds) {
+      versions.put(timePartitionId, getLastFlushTimeVersion(timePartitionId));
+    }
+    return versions;
+  }
+
+  private Set<Long> updateChangedFlushTimeVersions(final Map<Long, Long> versions) {
+    final Set<Long> changedPartitions = new HashSet<>();
+    for (final Entry<Long, Long> entry : versions.entrySet()) {
+      final long currentVersion = getLastFlushTimeVersion(entry.getKey());
+      if (entry.getValue() != currentVersion) {
+        entry.setValue(currentVersion);
+        changedPartitions.add(entry.getKey());
+      }
+    }
+    return changedPartitions;
+  }
+
+  private void flushMarkedProcessorsForTimePartition(final long timePartitionId) {
+    if (!config.isEnableSeparateData()) {
       return;
     }
-
-    @SuppressWarnings("unchecked")
-    List<int[]>[] rangeLists = splitInfo.computeIfAbsent(partitionId, k -> new List[2]);
-    List<int[]> rangeList = rangeLists[isSequence ? 1 : 0];
-    if (rangeList == null) {
-      rangeList = new ArrayList<>();
-      rangeLists[isSequence ? 1 : 0] = rangeList;
+    TsFileProcessor sequenceProcessor = workSequenceTsFileProcessors.get(timePartitionId);
+    if (sequenceProcessor != null && sequenceProcessor.shouldFlush()) {
+      fileFlushPolicy.apply(this, sequenceProcessor, sequenceProcessor.isSequence());
     }
-    if (!rangeList.isEmpty()) {
-      int[] lastRange = rangeList.get(rangeList.size() - 1);
-      if (lastRange[1] == newRange[0]) {
-        lastRange[1] = newRange[1];
+    TsFileProcessor unsequenceProcessor = workUnsequenceTsFileProcessors.get(timePartitionId);
+    if (unsequenceProcessor != null && unsequenceProcessor.shouldFlush()) {
+      fileFlushPolicy.apply(this, unsequenceProcessor, unsequenceProcessor.isSequence());
+    }
+  }
+
+  private Map<Long, TabletPartitionRanges> splitTablet(
+      final long[] times, int start, final List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs) {
+    final Map<Long, TabletPartitionRanges> partitions = new HashMap<>();
+    for (final Pair<IDeviceID, Integer> device : deviceEndOffsetPairs) {
+      final int deviceEnd = device.getRight();
+      while (start < deviceEnd) {
+        final long partitionId = TimePartitionUtils.getTimePartitionId(times[start]);
+        int end = start + 1;
+        while (end < deviceEnd
+            && TimePartitionUtils.getTimePartitionId(times[end]) == partitionId) {
+          end++;
+        }
+        final TabletPartitionRanges ranges =
+            partitions.computeIfAbsent(
+                partitionId,
+                id -> {
+                  flushMarkedProcessorsForTimePartition(id);
+                  initFlushTimeMap(id);
+                  return new TabletPartitionRanges(id, getLastFlushTimeVersion(id));
+                });
+        ranges.addDeviceRange(times, start, end, getLastFlushTime(partitionId, device.getLeft()));
+        start = end;
+      }
+    }
+    return partitions;
+  }
+
+  // Each list contains ordered, disjoint [start, end) row ranges for one partition. Adjacent
+  // ranges can share a single WAL write even when they belong to different devices.
+  static final class TabletPartitionRanges {
+    private static final int LINEAR_SEARCH_MAX_ROWS = 128;
+    private static final int FULL_RECLASSIFY_MAX_ROWS = 4096;
+
+    private final long partitionId;
+    private long flushTimeVersion;
+    private int rowCount;
+    // A full-table reclassification is safe only before any range from this partition was written.
+    // Once a range is detached after a successful write, rebuilding from all device rows would
+    // submit that completed range again.
+    private boolean hasProcessedRows;
+    private boolean hasWriteFailure;
+    List<int[]> sequence = new ArrayList<>();
+    List<int[]> unsequence = new ArrayList<>();
+
+    TabletPartitionRanges(final long partitionId, final long flushTimeVersion) {
+      this.partitionId = partitionId;
+      this.flushTimeVersion = flushTimeVersion;
+    }
+
+    void addDeviceRange(final long[] times, final int start, final int end, final long flushTime) {
+      rowCount += end - start;
+      addSequenceRange(times, start, end, flushTime);
+    }
+
+    private void addSequenceRange(
+        final long[] times, final int start, final int end, final long flushTime) {
+      final int boundary = firstSequenceRow(times, start, end, flushTime);
+      appendRange(unsequence, start, boundary);
+      appendRange(sequence, boundary, end);
+    }
+
+    private static int firstSequenceRow(
+        final long[] times, final int start, final int end, final long flushTime) {
+      // Device rows are time-ordered, so this boundary separates the unsequence prefix from the
+      // sequence suffix for both initial splitting and reclassification.
+      // Most device ranges are entirely on one side of the watermark.
+      if (times[start] > flushTime) {
+        return start;
+      }
+      if (times[end - 1] <= flushTime) {
+        return end;
+      }
+      // A short linear scan is cheaper than setting up binary search.
+      if (end - start < LINEAR_SEARCH_MAX_ROWS) {
+        int boundary = start + 1;
+        while (boundary < end && times[boundary] <= flushTime) {
+          boundary++;
+        }
+        return boundary;
+      }
+      // All duplicates equal to the watermark are unsequence.
+      int low = start + 1;
+      int high = end - 1;
+      while (low < high) {
+        final int middle = (low + high) >>> 1;
+        if (times[middle] <= flushTime) {
+          low = middle + 1;
+        } else {
+          high = middle;
+        }
+      }
+      return low;
+    }
+
+    private static void appendRange(final List<int[]> ranges, final int start, final int end) {
+      if (start == end) {
         return;
       }
-    }
-    rangeList.add(newRange);
-  }
-
-  private Map<Long, List<int[]>[]> splitUnprocessedTabletRows(
-      final InsertTabletNode insertTabletNode,
-      final int start,
-      final List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs,
-      final BitSet processedRows) {
-    final Map<Long, List<int[]>[]> splitInfo = new HashMap<>();
-    int deviceStart = start;
-    for (final Pair<IDeviceID, Integer> deviceEndOffsetPair : deviceEndOffsetPairs) {
-      final int deviceEnd = deviceEndOffsetPair.getRight();
-      int rangeStart = processedRows.nextClearBit(deviceStart);
-      while (rangeStart < deviceEnd) {
-        final int nextProcessed = processedRows.nextSetBit(rangeStart);
-        final int rangeEnd =
-            nextProcessed < 0 || nextProcessed > deviceEnd ? deviceEnd : nextProcessed;
-        split(insertTabletNode, rangeStart, rangeEnd, splitInfo);
-        rangeStart = processedRows.nextClearBit(rangeEnd);
-      }
-      deviceStart = deviceEnd;
-    }
-    return splitInfo;
-  }
-
-  private boolean doInsert(
-      InsertTabletNode insertTabletNode,
-      Map<Long, List<int[]>[]> splitMap,
-      TSStatus[] results,
-      long[] infoForMetrics,
-      boolean markLastFragmentOnFinalWrite,
-      TabletInsertionProgress progress)
-      throws DataTypeInconsistentException {
-    int remainingFragmentCount = 0;
-    if (markLastFragmentOnFinalWrite) {
-      for (Entry<Long, List<int[]>[]> entry : splitMap.entrySet()) {
-        List<int[]>[] rangeLists = entry.getValue();
-        if (rangeLists[1] != null) {
-          remainingFragmentCount++;
-        }
-        if (rangeLists[0] != null) {
-          remainingFragmentCount++;
+      if (!ranges.isEmpty()) {
+        final int[] last = ranges.get(ranges.size() - 1);
+        if (last[1] == start) {
+          last[1] = end;
+          return;
         }
       }
+      ranges.add(new int[] {start, end});
     }
-    for (Entry<Long, List<int[]>[]> entry : splitMap.entrySet()) {
-      long timePartitionId = entry.getKey();
-      List<int[]>[] rangeLists = entry.getValue();
-      List<int[]> sequenceRangeList = rangeLists[1];
-      if (sequenceRangeList != null) {
-        insertTabletNode.setLastFragment(
-            markLastFragmentOnFinalWrite && remainingFragmentCount == 1);
-        final boolean fragmentSucceeded =
-            insertTabletToTsFileProcessor(
-                insertTabletNode,
-                sequenceRangeList,
-                true,
-                results,
-                timePartitionId,
-                progress.noFailure,
-                infoForMetrics);
-        markInsertTabletRangesProcessed(sequenceRangeList, progress.processedRows);
-        progress.noFailure = fragmentSucceeded && progress.noFailure;
-        remainingFragmentCount--;
+
+    TabletPartitionRanges reclassify(
+        final long[] times,
+        final int tabletStart,
+        final List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs,
+        final ILastFlushTimeMap flushTimes,
+        final long currentVersion,
+        final boolean singlePartitionTablet) {
+      if (singlePartitionTablet
+          && !hasProcessedRows
+          && !hasWriteFailure
+          && rowCount <= FULL_RECLASSIFY_MAX_ROWS) {
+        return reclassifySmallSinglePartitionTablet(
+            times, tabletStart, deviceEndOffsetPairs, flushTimes, currentVersion);
       }
-      List<int[]> unSequenceRangeList = rangeLists[0];
-      if (unSequenceRangeList != null) {
-        insertTabletNode.setLastFragment(
-            markLastFragmentOnFinalWrite && remainingFragmentCount == 1);
-        final boolean fragmentSucceeded =
-            insertTabletToTsFileProcessor(
-                insertTabletNode,
-                unSequenceRangeList,
-                false,
-                results,
-                timePartitionId,
-                progress.noFailure,
-                infoForMetrics);
-        markInsertTabletRangesProcessed(unSequenceRangeList, progress.processedRows);
-        progress.noFailure = fragmentSucceeded && progress.noFailure;
-        remainingFragmentCount--;
+      final TabletPartitionRanges updated = new TabletPartitionRanges(partitionId, currentVersion);
+      updated.rowCount = rowCount;
+      updated.hasProcessedRows = hasProcessedRows;
+      updated.hasWriteFailure = hasWriteFailure;
+      int unsequenceIndex = 0;
+      int deviceIndex = 0;
+      for (final int[] range : sequence) {
+        // Watermarks only advance. Merge existing unsequence ranges in row order without
+        // looking up their timestamps again.
+        while (unsequenceIndex < unsequence.size()
+            && unsequence.get(unsequenceIndex)[1] <= range[0]) {
+          final int[] previous = unsequence.get(unsequenceIndex++);
+          appendRange(updated.unsequence, previous[0], previous[1]);
+        }
+        // A merged range can cross devices, where timestamps may restart and watermarks differ.
+        int start = range[0];
+        while (start < range[1]) {
+          while (deviceEndOffsetPairs.get(deviceIndex).getRight() <= start) {
+            deviceIndex++;
+          }
+          final Pair<IDeviceID, Integer> device = deviceEndOffsetPairs.get(deviceIndex);
+          final int end = Math.min(range[1], device.getRight());
+          updated.addSequenceRange(
+              times, start, end, flushTimes.getFlushedTime(partitionId, device.getLeft()));
+          start = end;
+        }
       }
+      while (unsequenceIndex < unsequence.size()) {
+        final int[] previous = unsequence.get(unsequenceIndex++);
+        appendRange(updated.unsequence, previous[0], previous[1]);
+      }
+      return updated;
     }
-    return progress.noFailure;
+
+    private TabletPartitionRanges reclassifySmallSinglePartitionTablet(
+        final long[] times,
+        final int tabletStart,
+        final List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs,
+        final ILastFlushTimeMap flushTimes,
+        final long currentVersion) {
+      final TabletPartitionRanges updated = new TabletPartitionRanges(partitionId, currentVersion);
+      updated.rowCount = rowCount;
+      int deviceStart = tabletStart;
+      for (final Pair<IDeviceID, Integer> device : deviceEndOffsetPairs) {
+        final int deviceEnd = device.getRight();
+        final int boundary =
+            firstSequenceRow(
+                times,
+                deviceStart,
+                deviceEnd,
+                flushTimes.getFlushedTime(partitionId, device.getLeft()));
+        appendRange(updated.unsequence, deviceStart, boundary);
+        appendRange(updated.sequence, boundary, deviceEnd);
+        deviceStart = deviceEnd;
+      }
+      return updated;
+    }
   }
 
   /**
@@ -1686,53 +1765,71 @@ public class DataRegion implements IDataRegionForQuery {
       long[] infoForMetrics,
       List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs,
       boolean markLastFragmentOnFinalWrite) {
-    final int initialStart = start;
-    final TabletInsertionProgress progress =
-        new TabletInsertionProgress(insertTabletNode.getRowCount());
-    try {
-      final Map<Long, List<int[]>[]> splitInfo =
-          splitUnprocessedTabletRows(
-              insertTabletNode, initialStart, deviceEndOffsetPairs, progress.processedRows);
-      return doInsert(
-          insertTabletNode,
-          splitInfo,
-          results,
-          infoForMetrics,
-          markLastFragmentOnFinalWrite,
-          progress);
-    } catch (DataTypeInconsistentException e) {
-      // the exception will trigger a flush, which requires the flush time to be recalculated
-      final Map<Long, List<int[]>[]> splitInfo =
-          splitUnprocessedTabletRows(
-              insertTabletNode, initialStart, deviceEndOffsetPairs, progress.processedRows);
-      try {
-        return doInsert(
-            insertTabletNode,
-            splitInfo,
-            results,
-            infoForMetrics,
-            markLastFragmentOnFinalWrite,
-            progress);
-      } catch (DataTypeInconsistentException ex) {
-        logger.error(StorageEngineMessages.DATA_INCONSISTENT_NOT_TRIGGER_TWICE, ex);
-        progress.noFailure = false;
-        for (int i = initialStart; i < insertTabletNode.getRowCount(); i++) {
-          if (!progress.processedRows.get(i)) {
-            results[i] = RpcUtils.getStatus(ex.getErrorCode(), ex.getMessage());
+    final long[] times = insertTabletNode.getTimes();
+    final Map<Long, TabletPartitionRanges> partitions =
+        splitTablet(times, start, deviceEndOffsetPairs);
+    boolean noFailure = true;
+    boolean retried = false;
+    int remainingPartitions = partitions.size();
+    for (final Entry<Long, TabletPartitionRanges> entry : partitions.entrySet()) {
+      remainingPartitions--;
+      TabletPartitionRanges ranges = entry.getValue();
+      while (!ranges.sequence.isEmpty() || !ranges.unsequence.isEmpty()) {
+        // An earlier write or a type conflict may have flushed this partition. Only its
+        // pending sequence rows can change classification, even on retry.
+        if (!ranges.sequence.isEmpty()) {
+          final long version = getLastFlushTimeVersion(ranges.partitionId);
+          if (version != ranges.flushTimeVersion) {
+            ranges =
+                ranges.reclassify(
+                    times,
+                    start,
+                    deviceEndOffsetPairs,
+                    lastFlushTimeMap,
+                    version,
+                    partitions.size() == 1);
+            entry.setValue(ranges);
           }
         }
-        return false;
+        final boolean sequence = !ranges.sequence.isEmpty();
+        insertTabletNode.setLastFragment(
+            markLastFragmentOnFinalWrite
+                && remainingPartitions == 0
+                && (!sequence || ranges.unsequence.isEmpty()));
+        try {
+          final boolean succeeded =
+              insertTabletToTsFileProcessor(
+                  insertTabletNode,
+                  sequence ? ranges.sequence : ranges.unsequence,
+                  sequence,
+                  results,
+                  ranges.partitionId,
+                  noFailure,
+                  infoForMetrics);
+          noFailure = noFailure && succeeded;
+          // Detach the completed fragment so a retry never replays it or changes its WAL ranges.
+          if (sequence) {
+            ranges.sequence = Collections.emptyList();
+          } else {
+            ranges.unsequence = Collections.emptyList();
+          }
+          ranges.hasProcessedRows = true;
+        } catch (DataTypeInconsistentException ex) {
+          if (retried) {
+            logger.error(StorageEngineMessages.DATA_INCONSISTENT_NOT_TRIGGER_TWICE, ex);
+            final TSStatus failure = RpcUtils.getStatus(ex.getErrorCode(), ex.getMessage());
+            for (final TabletPartitionRanges pending : partitions.values()) {
+              markInsertTabletRangesFailed(pending.sequence, results, failure);
+              markInsertTabletRangesFailed(pending.unsequence, results, failure);
+            }
+            return false;
+          }
+          retried = true;
+          ranges.hasWriteFailure = true;
+        }
       }
     }
-  }
-
-  private static final class TabletInsertionProgress {
-    private final BitSet processedRows;
-    private boolean noFailure = true;
-
-    private TabletInsertionProgress(final int rowCount) {
-      processedRows = new BitSet(rowCount);
-    }
+    return noFailure;
   }
 
   private boolean executeInsertTablet(
@@ -1874,13 +1971,6 @@ public class DataRegion implements IDataRegionForQuery {
       fileFlushPolicy.apply(this, tsFileProcessor, sequence);
     }
     return true;
-  }
-
-  private void markInsertTabletRangesProcessed(
-      final List<int[]> rangeList, final BitSet processedRows) {
-    for (final int[] rangePair : rangeList) {
-      processedRows.set(rangePair[0], rangePair[1]);
-    }
   }
 
   private void markInsertTabletRangesFailed(
@@ -2135,44 +2225,86 @@ public class DataRegion implements IDataRegionForQuery {
 
   private List<InsertRowNode> insertToTsFileProcessors(
       InsertRowsNode insertRowsNode,
-      boolean[] areSequence,
+      BitSet insertableRows,
       long[] timePartitionIds,
       long[] infoForMetrics) {
-    Map<TsFileProcessor, InsertRowsNode> tsFileProcessorMap = new HashMap<>();
-    for (int i = 0; i < areSequence.length; i++) {
-      InsertRowNode insertRowNode = insertRowsNode.getInsertRowNodeList().get(i);
-      if (insertRowNode.shouldSkipWrite()) {
-        continue;
+    return insertRowsWithFlushTimeReclassification(
+        insertRowsNode.getInsertRowNodeList(),
+        insertableRows,
+        insertRowsNode.getResults(),
+        timePartitionIds,
+        infoForMetrics,
+        insertRowNode -> createGroupedInsertRowsNode(insertRowsNode, insertRowNode));
+  }
+
+  private List<InsertRowNode> insertRowsWithFlushTimeReclassification(
+      final List<InsertRowNode> insertRowNodes,
+      final BitSet insertableRows,
+      final Map<Integer, TSStatus> results,
+      final long[] timePartitionIds,
+      final long[] infoForMetrics,
+      final InsertRowsGroupFactory groupFactory) {
+    final Set<Long> timePartitionIdSet = new HashSet<>();
+    final Map<Long, List<Integer>> rowIndexesByPartition = new HashMap<>();
+    if (config.isEnableSeparateData()) {
+      for (int i = insertableRows.nextSetBit(0); i >= 0; i = insertableRows.nextSetBit(i + 1)) {
+        timePartitionIdSet.add(timePartitionIds[i]);
       }
-      final TsFileProcessor tsFileProcessor;
-      try {
-        tsFileProcessor = getOrCreateTsFileProcessor(timePartitionIds[i], areSequence[i]);
-      } catch (WriteProcessException e) {
-        insertRowsNode.getResults().put(i, RpcUtils.getStatus(e.getErrorCode(), e.getMessage()));
-        continue;
+      for (final long timePartitionId : timePartitionIdSet) {
+        flushMarkedProcessorsForTimePartition(timePartitionId);
       }
-      int finalI = i;
-      tsFileProcessorMap.compute(
-          tsFileProcessor,
-          (k, v) -> {
-            if (v == null) {
-              v = createGroupedInsertRowsNode(insertRowsNode, insertRowNode);
-            }
-            appendInsertRowNode(v, insertRowNode, finalI);
-            return v;
-          });
     }
 
-    List<InsertRowNode> executedInsertRowNodeList = new ArrayList<>();
-    int remainingFragments = tsFileProcessorMap.size();
-    for (Map.Entry<TsFileProcessor, InsertRowsNode> entry : tsFileProcessorMap.entrySet()) {
-      InsertRowsNode subInsertRowsNode = entry.getValue();
-      subInsertRowsNode.setLastFragment(--remainingFragments == 0);
+    final BitSet processedRows = new BitSet(insertRowNodes.size());
+    final List<InsertRowNode> executedInsertRowNodeList = new ArrayList<>();
+    long observedFlushTimeVersionEpoch = lastFlushTimeVersionEpoch.get();
+    final Map<Long, Long> groupedFlushTimeVersions =
+        snapshotLastFlushTimeVersions(timePartitionIdSet);
+    Map<TsFileProcessor, InsertRowsNode> groupedRows =
+        buildInsertRowsGroups(
+            insertRowNodes,
+            insertableRows,
+            processedRows,
+            results,
+            timePartitionIds,
+            groupFactory,
+            null,
+            rowIndexesByPartition);
+    boolean rowIndexesBuilt = false;
+
+    while (!groupedRows.isEmpty()) {
+      final long currentFlushTimeVersionEpoch = lastFlushTimeVersionEpoch.get();
+      if (observedFlushTimeVersionEpoch != currentFlushTimeVersionEpoch) {
+        observedFlushTimeVersionEpoch = currentFlushTimeVersionEpoch;
+        Set<Long> changedPartitions = updateChangedFlushTimeVersions(groupedFlushTimeVersions);
+        if (!changedPartitions.isEmpty()) {
+          if (!rowIndexesBuilt) {
+            indexInsertRowsByTimePartition(insertableRows, timePartitionIds, rowIndexesByPartition);
+            rowIndexesBuilt = true;
+          }
+          reclassifyInsertRowsGroups(
+              groupedRows,
+              insertRowNodes,
+              insertableRows,
+              processedRows,
+              results,
+              timePartitionIds,
+              groupFactory,
+              changedPartitions,
+              rowIndexesByPartition);
+          continue;
+        }
+      }
+
+      final Entry<TsFileProcessor, InsertRowsNode> entry = groupedRows.entrySet().iterator().next();
+      final InsertRowsNode subInsertRowsNode = entry.getValue();
+      subInsertRowsNode.setLastFragment(groupedRows.size() == 1);
       try {
-        InsertRowsExecutionResult executionResult =
+        final InsertRowsExecutionResult executionResult =
             insertRowsWithTypeConsistencyCheck(entry.getKey(), subInsertRowsNode, infoForMetrics);
         executedInsertRowNodeList.addAll(executionResult.insertedRows);
-        insertRowsNode.getResults().putAll(executionResult.failedResults);
+        results.putAll(executionResult.failedResults);
+        markInsertRowsProcessed(subInsertRowsNode, processedRows);
         for (TsFileProcessor tsFileProcessor : executionResult.insertedProcessors) {
           // check memtable size and may asyncTryToFlush the work memtable
           if (tsFileProcessor.shouldFlush()) {
@@ -2180,16 +2312,145 @@ public class DataRegion implements IDataRegionForQuery {
           }
         }
       } catch (WriteProcessException e) {
-        recordInsertRowsFailure(
-            insertRowsNode.getResults(), subInsertRowsNode, e.getErrorCode(), e.getMessage());
+        recordInsertRowsFailure(results, subInsertRowsNode, e.getErrorCode(), e.getMessage());
+        markInsertRowsProcessed(subInsertRowsNode, processedRows);
       }
+      groupedRows.remove(entry.getKey());
     }
     return executedInsertRowNodeList;
+  }
+
+  private Map<TsFileProcessor, InsertRowsNode> buildInsertRowsGroups(
+      final List<InsertRowNode> insertRowNodes,
+      final BitSet insertableRows,
+      final BitSet processedRows,
+      final Map<Integer, TSStatus> results,
+      final long[] timePartitionIds,
+      final InsertRowsGroupFactory groupFactory,
+      final Set<Long> partitionsToBuild,
+      final Map<Long, List<Integer>> rowIndexesByPartition) {
+    final Map<TsFileProcessor, InsertRowsNode> groupedRows = new HashMap<>();
+    if (partitionsToBuild == null) {
+      for (int i = insertableRows.nextSetBit(0); i >= 0; i = insertableRows.nextSetBit(i + 1)) {
+        addInsertRowToGroup(
+            groupedRows, insertRowNodes, processedRows, results, timePartitionIds, groupFactory, i);
+      }
+    } else {
+      for (final long timePartitionId : partitionsToBuild) {
+        final List<Integer> rowIndexes = rowIndexesByPartition.get(timePartitionId);
+        if (rowIndexes == null) {
+          continue;
+        }
+        for (final int i : rowIndexes) {
+          addInsertRowToGroup(
+              groupedRows,
+              insertRowNodes,
+              processedRows,
+              results,
+              timePartitionIds,
+              groupFactory,
+              i);
+        }
+      }
+    }
+    return groupedRows;
+  }
+
+  private void indexInsertRowsByTimePartition(
+      final BitSet insertableRows,
+      final long[] timePartitionIds,
+      final Map<Long, List<Integer>> rowIndexesByPartition) {
+    for (int i = insertableRows.nextSetBit(0); i >= 0; i = insertableRows.nextSetBit(i + 1)) {
+      rowIndexesByPartition
+          .computeIfAbsent(timePartitionIds[i], unused -> new ArrayList<>())
+          .add(i);
+    }
+  }
+
+  private void addInsertRowToGroup(
+      final Map<TsFileProcessor, InsertRowsNode> groupedRows,
+      final List<InsertRowNode> insertRowNodes,
+      final BitSet processedRows,
+      final Map<Integer, TSStatus> results,
+      final long[] timePartitionIds,
+      final InsertRowsGroupFactory groupFactory,
+      final int insertRowNodeIndex) {
+    if (processedRows.get(insertRowNodeIndex)) {
+      return;
+    }
+    final InsertRowNode insertRowNode = insertRowNodes.get(insertRowNodeIndex);
+    final boolean isSequence =
+        config.isEnableSeparateData()
+            && insertRowNode.getTime()
+                > lastFlushTimeMap.getFlushedTime(
+                    timePartitionIds[insertRowNodeIndex], insertRowNode.getDeviceID());
+    final TsFileProcessor tsFileProcessor;
+    try {
+      tsFileProcessor =
+          getOrCreateTsFileProcessor(timePartitionIds[insertRowNodeIndex], isSequence);
+    } catch (WriteProcessException e) {
+      results.put(insertRowNodeIndex, RpcUtils.getStatus(e.getErrorCode(), e.getMessage()));
+      processedRows.set(insertRowNodeIndex);
+      return;
+    }
+    groupedRows.compute(
+        tsFileProcessor,
+        (k, v) -> {
+          if (v == null) {
+            v = groupFactory.create(insertRowNode);
+          }
+          appendInsertRowNode(v, insertRowNode, insertRowNodeIndex);
+          return v;
+        });
+  }
+
+  private void reclassifyInsertRowsGroups(
+      final Map<TsFileProcessor, InsertRowsNode> groupedRows,
+      final List<InsertRowNode> insertRowNodes,
+      final BitSet insertableRows,
+      final BitSet processedRows,
+      final Map<Integer, TSStatus> results,
+      final long[] timePartitionIds,
+      final InsertRowsGroupFactory groupFactory,
+      final Set<Long> changedPartitions,
+      final Map<Long, List<Integer>> rowIndexesByPartition) {
+    groupedRows
+        .keySet()
+        .removeIf(processor -> changedPartitions.contains(processor.getTimeRangeId()));
+    groupedRows.putAll(
+        buildInsertRowsGroups(
+            insertRowNodes,
+            insertableRows,
+            processedRows,
+            results,
+            timePartitionIds,
+            groupFactory,
+            changedPartitions,
+            rowIndexesByPartition));
+  }
+
+  private void markInsertRowsProcessed(
+      final InsertRowsNode insertRowsNode, final BitSet processedRows) {
+    for (final int index : insertRowsNode.getInsertRowNodeIndexList()) {
+      processedRows.set(index);
+    }
+  }
+
+  @FunctionalInterface
+  private interface InsertRowsGroupFactory {
+    InsertRowsNode create(InsertRowNode insertRowNode);
   }
 
   private InsertRowsExecutionResult insertRowsWithTypeConsistencyCheck(
       TsFileProcessor tsFileProcessor, InsertRowsNode subInsertRowsNode, long[] infoForMetrics)
       throws WriteProcessException {
+    if (tsFileProcessor.alreadyMarkedClosing()) {
+      // A previous processor group may have flushed and closed this processor after the groups
+      // were built. Reclassify this group's rows against the updated flush times before writing.
+      return retryInsertRowsAfterFlush(
+          subInsertRowsNode, tsFileProcessor.getTimeRangeId(), infoForMetrics);
+    }
+
     try {
       registerToTsFile(subInsertRowsNode, tsFileProcessor);
     } catch (SemanticException | TableLostRuntimeException e) {
@@ -2284,19 +2545,79 @@ public class DataRegion implements IDataRegionForQuery {
       final long timePartitionId,
       final long[] infoForMetrics) {
     final InsertRowsExecutionResult executionResult = new InsertRowsExecutionResult();
+    final Set<Integer> processedRows = new HashSet<>();
+    long groupedFlushTimeVersion = getLastFlushTimeVersion(timePartitionId);
+    Map<TsFileProcessor, InsertRowsNode> retriedProcessorMap =
+        buildRetriedInsertRowsGroups(
+            subInsertRowsNode, timePartitionId, processedRows, executionResult);
+
+    while (!retriedProcessorMap.isEmpty()) {
+      final long currentFlushTimeVersion = getLastFlushTimeVersion(timePartitionId);
+      if (groupedFlushTimeVersion != currentFlushTimeVersion) {
+        groupedFlushTimeVersion = currentFlushTimeVersion;
+        retriedProcessorMap =
+            buildRetriedInsertRowsGroups(
+                subInsertRowsNode, timePartitionId, processedRows, executionResult);
+        continue;
+      }
+
+      final Entry<TsFileProcessor, InsertRowsNode> retriedEntry =
+          retriedProcessorMap.entrySet().iterator().next();
+      final TsFileProcessor retriedProcessor = retriedEntry.getKey();
+      if (retriedProcessor.alreadyMarkedClosing()) {
+        groupedFlushTimeVersion = getLastFlushTimeVersion(timePartitionId);
+        retriedProcessorMap =
+            buildRetriedInsertRowsGroups(
+                subInsertRowsNode, timePartitionId, processedRows, executionResult);
+        continue;
+      }
+
+      final InsertRowsNode retriedInsertRowsNode = retriedEntry.getValue();
+      retriedInsertRowsNode.setLastFragment(
+          subInsertRowsNode.isLastFragment() && retriedProcessorMap.size() == 1);
+      boolean shouldInsert = true;
+      try {
+        registerToTsFile(retriedInsertRowsNode, retriedProcessor);
+      } catch (SemanticException | TableLostRuntimeException e) {
+        executionResult.recordFailure(retriedInsertRowsNode, e.getErrorCode(), e.getMessage());
+        shouldInsert = false;
+      }
+      if (shouldInsert) {
+        try {
+          retriedProcessor.insertRows(retriedInsertRowsNode, infoForMetrics);
+          executionResult.recordSuccess(retriedProcessor, retriedInsertRowsNode);
+        } catch (WriteProcessException e) {
+          executionResult.recordFailure(retriedInsertRowsNode, e);
+        }
+      }
+      processedRows.addAll(retriedInsertRowsNode.getInsertRowNodeIndexList());
+      retriedProcessorMap.remove(retriedProcessor);
+    }
+    return executionResult;
+  }
+
+  private Map<TsFileProcessor, InsertRowsNode> buildRetriedInsertRowsGroups(
+      final InsertRowsNode subInsertRowsNode,
+      final long timePartitionId,
+      final Set<Integer> processedRows,
+      final InsertRowsExecutionResult executionResult) {
     final Map<TsFileProcessor, InsertRowsNode> retriedProcessorMap = new HashMap<>();
     for (int i = 0; i < subInsertRowsNode.getInsertRowNodeList().size(); i++) {
       final InsertRowNode insertRowNode = subInsertRowsNode.getInsertRowNodeList().get(i);
+      final int insertRowNodeIndex = subInsertRowsNode.getInsertRowNodeIndexList().get(i);
+      if (processedRows.contains(insertRowNodeIndex)) {
+        continue;
+      }
       final boolean isSequence =
           config.isEnableSeparateData()
               && insertRowNode.getTime()
                   > lastFlushTimeMap.getFlushedTime(timePartitionId, insertRowNode.getDeviceID());
-      final int insertRowNodeIndex = subInsertRowsNode.getInsertRowNodeIndexList().get(i);
       final TsFileProcessor retriedProcessor;
       try {
         retriedProcessor = getOrCreateTsFileProcessor(timePartitionId, isSequence);
       } catch (WriteProcessException e) {
         executionResult.recordFailure(insertRowNodeIndex, e);
+        processedRows.add(insertRowNodeIndex);
         continue;
       }
       retriedProcessorMap.compute(
@@ -2309,27 +2630,7 @@ public class DataRegion implements IDataRegionForQuery {
             return v;
           });
     }
-
-    int remainingRetriedFragments = retriedProcessorMap.size();
-    for (Entry<TsFileProcessor, InsertRowsNode> retriedEntry : retriedProcessorMap.entrySet()) {
-      final TsFileProcessor retriedProcessor = retriedEntry.getKey();
-      final InsertRowsNode retriedInsertRowsNode = retriedEntry.getValue();
-      retriedInsertRowsNode.setLastFragment(
-          subInsertRowsNode.isLastFragment() && --remainingRetriedFragments == 0);
-      try {
-        registerToTsFile(retriedInsertRowsNode, retriedProcessor);
-      } catch (SemanticException | TableLostRuntimeException e) {
-        executionResult.recordFailure(retriedInsertRowsNode, e.getErrorCode(), e.getMessage());
-        continue;
-      }
-      try {
-        retriedProcessor.insertRows(retriedInsertRowsNode, infoForMetrics);
-        executionResult.recordSuccess(retriedProcessor, retriedInsertRowsNode);
-      } catch (WriteProcessException e) {
-        executionResult.recordFailure(retriedInsertRowsNode, e);
-      }
-    }
-    return executionResult;
+    return retriedProcessorMap;
   }
 
   private static final class InsertRowsExecutionResult {
@@ -2703,6 +3004,9 @@ public class DataRegion implements IDataRegionForQuery {
       this.workUnsequenceTsFileProcessors.clear();
       this.tsFileManager.clear();
       lastFlushTimeMap.clearFlushedTime();
+      lastFlushTimeVersionByPartition.clear();
+      lastFlushTimeVersionEpoch.set(0);
+      pendingFlushTimeMapDegradations.clear();
       TimePartitionManager.getInstance()
           .removeTimePartitionInfo(new DataRegionId(Integer.parseInt(dataRegionIdString)));
     } catch (InterruptedException e) {
@@ -3515,7 +3819,7 @@ public class DataRegion implements IDataRegionForQuery {
         waitMillis -= (System.nanoTime() - startTime) / 1_000_000;
         // no remaining time slice
         if (waitMillis <= 0) {
-          insertLock.readLock().unlock();
+          unlockInsertReadLock();
           return false;
         }
         return tryGetTsFileManagerReadLock(waitMillis);
@@ -3535,12 +3839,12 @@ public class DataRegion implements IDataRegionForQuery {
         return true;
       } else {
         // failed to acquire tsFileManager read lock, we also need to unlock the insertLock
-        insertLock.readLock().unlock();
+        unlockInsertReadLock();
         return false;
       }
     } catch (InterruptedException e) {
       // failed to acquire tsFileManager read lock, we also need to unlock the insertLock
-      insertLock.readLock().unlock();
+      unlockInsertReadLock();
       Thread.currentThread().interrupt();
       return false;
     }
@@ -3550,7 +3854,14 @@ public class DataRegion implements IDataRegionForQuery {
   @Override
   public void readUnlock() {
     tsFileManager.readUnlock();
+    unlockInsertReadLock();
+  }
+
+  private void unlockInsertReadLock() {
     insertLock.readLock().unlock();
+    if (insertLock.getReadLockCount() == 0 && !insertLock.isWriteLocked()) {
+      retryPendingFlushTimeMapDegradations();
+    }
   }
 
   /** lock the write lock of the insert lock */
@@ -3561,8 +3872,27 @@ public class DataRegion implements IDataRegionForQuery {
 
   /** unlock the write lock of the insert lock */
   public void writeUnlock() {
+    final boolean isOutermostWriteLock = insertLock.getWriteHoldCount() == 1;
     insertWriteLockHolder = "";
     insertLock.writeLock().unlock();
+    if (isOutermostWriteLock) {
+      retryPendingFlushTimeMapDegradations();
+    }
+  }
+
+  private void retryPendingFlushTimeMapDegradations() {
+    if (pendingFlushTimeMapDegradations.isEmpty()) {
+      return;
+    }
+    final Set<Long> pendingPartitions = new HashSet<>();
+    for (final long timePartitionId : pendingFlushTimeMapDegradations) {
+      if (pendingFlushTimeMapDegradations.remove(timePartitionId)) {
+        pendingPartitions.add(timePartitionId);
+      }
+    }
+    for (final long timePartitionId : pendingPartitions) {
+      TimePartitionManager.getInstance().retryDegradeLastFlushTime(this, timePartitionId);
+    }
   }
 
   /**
@@ -4503,7 +4833,7 @@ public class DataRegion implements IDataRegionForQuery {
     }
   }
 
-  private void flushCallback(
+  void flushCallback(
       TsFileProcessor processor, Map<IDeviceID, Long> updateMap, long systemFlushTime) {
     if (config.isEnableSeparateData()
         && CommonDescriptor.getInstance().getConfig().isLastCacheEnable()) {
@@ -4513,6 +4843,10 @@ public class DataRegion implements IDataRegionForQuery {
       // isEnableSeparateData is true and isLastCacheEnable is false, then update
       // partitionLastFlushTime only
       lastFlushTimeMap.updateMultiDeviceFlushedTime(processor.getTimeRangeId(), updateMap);
+    }
+
+    if (config.isEnableSeparateData() && !updateMap.isEmpty()) {
+      incrementLastFlushTimeVersion(processor.getTimeRangeId());
     }
 
     if (config.isEnableSeparateData()) {
@@ -5469,7 +5803,9 @@ public class DataRegion implements IDataRegionForQuery {
         return;
       }
       long ttl = getTTL(insertRowsOfOneDeviceNode);
-      Map<TsFileProcessor, InsertRowsNode> tsFileProcessorMap = new HashMap<>();
+      final List<InsertRowNode> insertRowNodes = insertRowsOfOneDeviceNode.getInsertRowNodeList();
+      final BitSet insertableRows = new BitSet(insertRowNodes.size());
+      final long[] timePartitionIds = new long[insertRowNodes.size()];
       for (int i = 0; i < insertRowsOfOneDeviceNode.getInsertRowNodeList().size(); i++) {
         InsertRowNode insertRowNode = insertRowsOfOneDeviceNode.getInsertRowNodeList().get(i);
         if (delayAnalyzer != null) {
@@ -5493,6 +5829,7 @@ public class DataRegion implements IDataRegionForQuery {
         }
         // init map
         long timePartitionId = TimePartitionUtils.getTimePartitionId(insertRowNode.getTime());
+        timePartitionIds[i] = timePartitionId;
 
         if (config.isEnableSeparateData()
             && !lastFlushTimeMap.checkAndCreateFlushedTimePartition(timePartitionId, true)) {
@@ -5506,61 +5843,23 @@ public class DataRegion implements IDataRegionForQuery {
                       0,
                       this));
         }
-
-        boolean isSequence =
-            config.isEnableSeparateData()
-                && insertRowNode.getTime()
-                    > lastFlushTimeMap.getFlushedTime(timePartitionId, insertRowNode.getDeviceID());
-        final TsFileProcessor tsFileProcessor;
-        try {
-          tsFileProcessor = getOrCreateTsFileProcessor(timePartitionId, isSequence);
-        } catch (WriteProcessException e) {
-          insertRowsOfOneDeviceNode
-              .getResults()
-              .put(i, RpcUtils.getStatus(e.getErrorCode(), e.getMessage()));
-          continue;
-        }
-        int finalI = i;
-        tsFileProcessorMap.compute(
-            tsFileProcessor,
-            (k, v) -> {
-              if (v == null) {
-                v = createGroupedInsertRowsNode(insertRowsOfOneDeviceNode, insertRowNode);
-              }
-              appendInsertRowNode(v, insertRowNode, finalI);
-              return v;
-            });
+        insertableRows.set(i);
       }
-      List<InsertRowNode> executedInsertRowNodeList = new ArrayList<>();
       long[] infoForMetrics = new long[5];
       // infoForMetrics[0]: CreateMemtableBlockTimeCost
       // infoForMetrics[1]: ScheduleMemoryBlockTimeCost
       // infoForMetrics[2]: ScheduleWalTimeCost
       // infoForMetrics[3]: ScheduleMemTableTimeCost
       // infoForMetrics[4]: InsertedPointsNumber
-      int remainingFragments = tsFileProcessorMap.size();
-      for (Map.Entry<TsFileProcessor, InsertRowsNode> entry : tsFileProcessorMap.entrySet()) {
-        InsertRowsNode subInsertRowsNode = entry.getValue();
-        subInsertRowsNode.setLastFragment(--remainingFragments == 0);
-        try {
-          InsertRowsExecutionResult executionResult =
-              insertRowsWithTypeConsistencyCheck(entry.getKey(), subInsertRowsNode, infoForMetrics);
-          executedInsertRowNodeList.addAll(executionResult.insertedRows);
-          insertRowsOfOneDeviceNode.getResults().putAll(executionResult.failedResults);
-          for (TsFileProcessor tsFileProcessor : executionResult.insertedProcessors) {
-            // check memtable size and may asyncTryToFlush the work memtable
-            if (tsFileProcessor.shouldFlush()) {
-              fileFlushPolicy.apply(this, tsFileProcessor, tsFileProcessor.isSequence());
-            }
-          }
-        } catch (WriteProcessException e) {
-          recordInsertRowsFailure(
+      final List<InsertRowNode> executedInsertRowNodeList =
+          insertRowsWithFlushTimeReclassification(
+              insertRowNodes,
+              insertableRows,
               insertRowsOfOneDeviceNode.getResults(),
-              subInsertRowsNode,
-              e.getErrorCode(),
-              e.getMessage());
-        }
-      }
+              timePartitionIds,
+              infoForMetrics,
+              insertRowNode ->
+                  createGroupedInsertRowsNode(insertRowsOfOneDeviceNode, insertRowNode));
 
       updateTsFileProcessorMetric(insertRowsOfOneDeviceNode, infoForMetrics);
       if (CommonDescriptor.getInstance().getConfig().isLastCacheEnable()
@@ -5592,7 +5891,7 @@ public class DataRegion implements IDataRegionForQuery {
       if (deleted) {
         return;
       }
-      boolean[] areSequence = new boolean[insertRowsNode.getInsertRowNodeList().size()];
+      final BitSet insertableRows = new BitSet(insertRowsNode.getInsertRowNodeList().size());
       long[] timePartitionIds = new long[insertRowsNode.getInsertRowNodeList().size()];
       for (int i = 0; i < insertRowsNode.getInsertRowNodeList().size(); i++) {
         InsertRowNode insertRowNode = insertRowsNode.getInsertRowNodeList().get(i);
@@ -5632,11 +5931,9 @@ public class DataRegion implements IDataRegionForQuery {
                       0,
                       this));
         }
-        areSequence[i] =
-            config.isEnableSeparateData()
-                && insertRowNode.getTime()
-                    > lastFlushTimeMap.getFlushedTime(
-                        timePartitionIds[i], insertRowNode.getDeviceID());
+        if (!insertRowNode.shouldSkipWrite()) {
+          insertableRows.set(i);
+        }
       }
       long[] infoForMetrics = new long[5];
       // infoForMetrics[0]: CreateMemtableBlockTimeCost
@@ -5645,7 +5942,8 @@ public class DataRegion implements IDataRegionForQuery {
       // infoForMetrics[3]: ScheduleMemTableTimeCost
       // infoForMetrics[4]: InsertedPointsNumber
       List<InsertRowNode> executedInsertRowNodeList =
-          insertToTsFileProcessors(insertRowsNode, areSequence, timePartitionIds, infoForMetrics);
+          insertToTsFileProcessors(
+              insertRowsNode, insertableRows, timePartitionIds, infoForMetrics);
       updateTsFileProcessorMetric(insertRowsNode, infoForMetrics);
 
       if (CommonDescriptor.getInstance().getConfig().isLastCacheEnable()
@@ -5976,9 +6274,35 @@ public class DataRegion implements IDataRegionForQuery {
     this.directBufferMemoryCost = 0;
   }
 
-  /* Be careful, the thread that calls this method may not hold the write lock!!*/
+  /*
+   * The caller may hold TimePartitionManager's monitor, so a blocking lock acquisition here could
+   * deadlock with an insert that holds the region write lock and is updating partition metadata.
+   * Skip this degradation attempt while an insert is active. A later memory-manager pass can retry.
+   */
   public boolean degradeFlushTimeMap(long timePartitionId) {
-    return lastFlushTimeMap.degradeLastFlushTime(timePartitionId);
+    if (!insertLock.writeLock().tryLock()) {
+      pendingFlushTimeMapDegradations.add(timePartitionId);
+      // The lock may have been released between tryLock() and recording the pending partition.
+      // Retry here in that case, or the unlock callback could have already drained the set.
+      if (!insertLock.isWriteLocked() && insertLock.getReadLockCount() == 0) {
+        retryPendingFlushTimeMapDegradations();
+      }
+      return false;
+    }
+    try {
+      final boolean degraded = lastFlushTimeMap.degradeLastFlushTime(timePartitionId);
+      pendingFlushTimeMapDegradations.remove(timePartitionId);
+      if (degraded && config.isEnableSeparateData()) {
+        incrementLastFlushTimeVersion(timePartitionId);
+      }
+      return degraded;
+    } finally {
+      insertLock.writeLock().unlock();
+    }
+  }
+
+  public boolean isFlushTimeMapDegraded(long timePartitionId) {
+    return lastFlushTimeMap.isPartitionLastFlushTime(timePartitionId);
   }
 
   public ResidentSeriesCounter getResidentSeriesCounter() {

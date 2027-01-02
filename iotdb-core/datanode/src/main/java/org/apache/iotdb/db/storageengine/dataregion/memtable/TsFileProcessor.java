@@ -1600,6 +1600,11 @@ public class TsFileProcessor {
       if (processor == this) {
         continue;
       }
+      // A flush from this partition can advance the watermark used to classify the pending write.
+      // Let the write finish before flushing another processor in the same partition.
+      if (config.isEnableSeparateData() && processor.getTimeRangeId() == getTimeRangeId()) {
+        continue;
+      }
       IMemTable memTable = processor.getWorkMemTable();
       if (memTable != null && memTable.shouldFlush()) {
         processor.submitAFlushTask();
@@ -3044,6 +3049,12 @@ public class TsFileProcessor {
 
   public boolean isSequence() {
     return sequence;
+  }
+
+  public boolean isSameTimePartition(TsFileProcessor other) {
+    return other != null
+        && dataRegionInfo == other.dataRegionInfo
+        && timeRangeId == other.timeRangeId;
   }
 
   /**

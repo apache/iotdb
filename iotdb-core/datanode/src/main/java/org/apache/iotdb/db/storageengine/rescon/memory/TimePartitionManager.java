@@ -45,6 +45,13 @@ import java.util.TreeSet;
 /** Manage all the time partitions for all data regions and control the total memory of them */
 public class TimePartitionManager {
   private static final Logger logger = LoggerFactory.getLogger(TimePartitionManager.class);
+
+  private enum DegradationResult {
+    DEGRADED,
+    ALREADY_DEGRADED,
+    FAILED
+  }
+
   final Map<DataRegionId, Map<Long, TimePartitionInfo>> timePartitionInfoMap;
 
   IMemoryBlock timePartitionInfoMemoryBlock;
@@ -106,7 +113,7 @@ public class TimePartitionManager {
   /**
    * Called when {@code current} replaces {@code previous} in timePartitionInfoMap.
    *
-   * @return whether the memory accounted by {@code previous} can be released
+   * @return whether the flush-time map is degraded or its owning DataRegion was collected
    */
   private boolean canReleaseReplacedTimePartitionInfo(
       TimePartitionInfo previous, TimePartitionInfo current) {
@@ -121,7 +128,12 @@ public class TimePartitionManager {
     // old region kept in StorageEngine while its replacement is recovered for snapshot loading.
     // Its LastFlushTimeMap is still on the heap and can no longer be found through
     // timePartitionInfoMap, so degrade it now instead of only dropping its accounting.
-    return degradeReplacedTimePartitionInfo(previous);
+    final DegradationResult result = degradeReplacedTimePartitionInfo(previous);
+    if (result == DegradationResult.DEGRADED) {
+      logDegradedTimePartitionInfo(
+          previous, timePartitionInfoMemoryBlock.getUsedMemoryInBytes() - previous.memSize);
+    }
+    return result != DegradationResult.FAILED;
   }
 
   /**
@@ -129,36 +141,30 @@ public class TimePartitionManager {
    * The fallback to StorageEngine is not used, because the region registered there is the one that
    * replaced this entry.
    *
-   * @return whether the memory accounted by the entry can be released, i.e. its LastFlushTimeMap is
-   *     degraded or its DataRegion has been garbage collected
+   * @return whether the entry's LastFlushTimeMap was degraded, was already degraded, or the owning
+   *     DataRegion was garbage collected
    */
-  private boolean degradeReplacedTimePartitionInfo(TimePartitionInfo replaced) {
+  private DegradationResult degradeReplacedTimePartitionInfo(TimePartitionInfo replaced) {
     DataRegion replacedDataRegion = replaced.getDataRegion();
     if (replacedDataRegion == null) {
       // garbage collected together with its LastFlushTimeMap
-      return true;
+      return DegradationResult.ALREADY_DEGRADED;
     }
     boolean degraded;
     try {
       degraded = replacedDataRegion.degradeFlushTimeMap(replaced.partitionId);
+      if (!degraded && !replacedDataRegion.isFlushTimeMapDegraded(replaced.partitionId)) {
+        return DegradationResult.FAILED;
+      }
     } catch (RuntimeException e) {
       logger.warn(
           StorageEngineMessages.STORAGE_LOG_FAILED_TO_DEGRADE_LASTFLUSHTIMEMAP_OF_REPLACED_47B56998,
           replaced.dataRegionId,
           replaced.partitionId,
           e);
-      return false;
+      return DegradationResult.FAILED;
     }
-    if (degraded) {
-      logger.info(
-          StorageEngineMessages
-              .STORAGE_LOG_DEGRADE_LASTFLUSHTIMEMAP_OF_OLD_TIMEPARTITIONINFO_MEM_SIZE_BED053EE,
-          replaced.dataRegionId,
-          replaced.partitionId,
-          replaced.memSize,
-          timePartitionInfoMemoryBlock.getUsedMemoryInBytes() - replaced.memSize);
-    }
-    return true;
+    return degraded ? DegradationResult.DEGRADED : DegradationResult.ALREADY_DEGRADED;
   }
 
   public void updateAfterFlushing(
@@ -173,15 +179,60 @@ public class TimePartitionManager {
               .computeIfAbsent(dataRegionId, k -> new TreeMap<>())
               .get(timePartitionId);
       if (timePartitionInfo != null) {
-        timePartitionInfo.lastSystemFlushTime = systemFlushTime;
-        timePartitionInfoMemoryBlock.forceAllocateWithoutLimitation(
-            memSize - timePartitionInfo.memSize);
-        timePartitionInfo.memSize = memSize;
-        timePartitionInfo.isActive = isActive;
+        final DataRegion dataRegion = getDataRegionForTimePartitionInfo(timePartitionInfo);
+        if (dataRegion != null && dataRegion.isFlushTimeMapDegraded(timePartitionId)) {
+          removeTimePartitionInfoAndRelease(timePartitionInfo);
+        } else {
+          timePartitionInfo.lastSystemFlushTime = systemFlushTime;
+          timePartitionInfoMemoryBlock.forceAllocateWithoutLimitation(
+              memSize - timePartitionInfo.memSize);
+          timePartitionInfo.memSize = memSize;
+          timePartitionInfo.isActive = isActive;
+        }
         releaseCollectedReplacedTimePartitionInfos();
         if (isMemoryExceeded()) {
           degradeLastFlushTime();
         }
+      }
+    }
+  }
+
+  /** Retry a deferred flush-time-map degradation after its DataRegion releases the insert lock. */
+  public void retryDegradeLastFlushTime(DataRegion dataRegion, long timePartitionId) {
+    synchronized (timePartitionInfoMap) {
+      final DataRegionId dataRegionId = new DataRegionId(dataRegion.getDataRegionId());
+      final Map<Long, TimePartitionInfo> timePartitionInfoMapForRegion =
+          timePartitionInfoMap.get(dataRegionId);
+      if (timePartitionInfoMapForRegion != null) {
+        final TimePartitionInfo timePartitionInfo =
+            timePartitionInfoMapForRegion.get(timePartitionId);
+        if (timePartitionInfo != null && timePartitionInfo.getDataRegion() == dataRegion) {
+          final DegradationResult result = degradeTimePartitionInfo(timePartitionInfo);
+          if (result != DegradationResult.FAILED
+              && removeTimePartitionInfoAndRelease(timePartitionInfo)
+              && result == DegradationResult.DEGRADED) {
+            logDegradedTimePartitionInfo(
+                timePartitionInfo, timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+          }
+        }
+      }
+
+      for (final TimePartitionInfo replaced : new ArrayList<>(replacedTimePartitionInfos)) {
+        if (replaced.dataRegionId.equals(dataRegionId)
+            && replaced.partitionId == timePartitionId
+            && replaced.getDataRegion() == dataRegion) {
+          final DegradationResult result = degradeReplacedTimePartitionInfo(replaced);
+          if (result != DegradationResult.FAILED
+              && removeReplacedTimePartitionInfoAndRelease(replaced)
+              && result == DegradationResult.DEGRADED) {
+            logDegradedTimePartitionInfo(
+                replaced, timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+          }
+        }
+      }
+
+      if (isMemoryExceeded()) {
+        degradeLastFlushTime();
       }
     }
   }
@@ -230,10 +281,12 @@ public class TimePartitionManager {
         if (timePartitionInfo == null) {
           return;
         }
-        if (degradeTimePartitionInfo(timePartitionInfo)) {
-          timePartitionInfoMap
-              .get(timePartitionInfo.dataRegionId)
-              .remove(timePartitionInfo.partitionId);
+        final DegradationResult result = degradeTimePartitionInfo(timePartitionInfo);
+        if (result != DegradationResult.FAILED
+            && removeTimePartitionInfoAndRelease(timePartitionInfo)
+            && result == DegradationResult.DEGRADED) {
+          logDegradedTimePartitionInfo(
+              timePartitionInfo, timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
         }
       }
     }
@@ -268,35 +321,39 @@ public class TimePartitionManager {
   }
 
   private void degradeReplacedTimePartitionInfos() {
-    Iterator<TimePartitionInfo> replacedIterator = replacedTimePartitionInfos.iterator();
-    while (replacedIterator.hasNext() && isMemoryExceeded()) {
-      TimePartitionInfo replaced = replacedIterator.next();
-      if (degradeReplacedTimePartitionInfo(replaced)) {
-        timePartitionInfoMemoryBlock.release(replaced.memSize);
-        replacedIterator.remove();
+    for (TimePartitionInfo replaced : new ArrayList<>(replacedTimePartitionInfos)) {
+      if (!isMemoryExceeded()) {
+        return;
+      }
+      final DegradationResult result = degradeReplacedTimePartitionInfo(replaced);
+      if (result != DegradationResult.FAILED
+          && removeReplacedTimePartitionInfoAndRelease(replaced)
+          && result == DegradationResult.DEGRADED) {
+        logDegradedTimePartitionInfo(replaced, timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
       }
     }
   }
 
   /**
-   * Degrade the LastFlushTimeMap accounted by a registered entry, and release its memory if
-   * succeeded.
+   * Degrade the LastFlushTimeMap accounted by a registered entry.
    *
-   * @return whether the entry should be removed from timePartitionInfoMap
+   * @return the result of attempting to degrade the LastFlushTimeMap
    */
-  private boolean degradeTimePartitionInfo(TimePartitionInfo timePartitionInfo) {
+  private DegradationResult degradeTimePartitionInfo(TimePartitionInfo timePartitionInfo) {
     // When the entry holds a WeakReference to its owning DataRegion, never fall back to
     // StorageEngine if the reference has been cleared: that owner was garbage collected together
     // with its map, and StorageEngine may now hold a different replacement region with the same
     // DataRegionId.
-    DataRegion dataRegion =
-        timePartitionInfo.hasDataRegionRef()
-            ? timePartitionInfo.getDataRegion()
-            : StorageEngine.getInstance().getDataRegion(timePartitionInfo.dataRegionId);
+    DataRegion dataRegion = getDataRegionForTimePartitionInfo(timePartitionInfo);
     boolean degraded = false;
     if (dataRegion != null) {
       try {
         degraded = dataRegion.degradeFlushTimeMap(timePartitionInfo.partitionId);
+        if (!degraded && !dataRegion.isFlushTimeMapDegraded(timePartitionInfo.partitionId)) {
+          // The region is inserting, so its flush-time map was left unchanged. Keep its memory
+          // accounting and retry degradation during a later memory-manager pass.
+          return DegradationResult.FAILED;
+        }
       } catch (RuntimeException e) {
         // The LastFlushTimeMap is not degraded, so its memory is still occupied. Keep the entry
         // and its memory accounting, it can be degraded again later.
@@ -305,20 +362,47 @@ public class TimePartitionManager {
             timePartitionInfo.dataRegionId,
             timePartitionInfo.partitionId,
             e);
-        return false;
+        return DegradationResult.FAILED;
       }
     }
-    timePartitionInfoMemoryBlock.release(timePartitionInfo.memSize);
-    if (degraded) {
-      logger.info(
-          StorageEngineMessages
-              .STORAGE_LOG_DEGRADE_LASTFLUSHTIMEMAP_OF_OLD_TIMEPARTITIONINFO_MEM_SIZE_BED053EE,
-          timePartitionInfo.dataRegionId,
-          timePartitionInfo.partitionId,
-          timePartitionInfo.memSize,
-          timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+    return degraded ? DegradationResult.DEGRADED : DegradationResult.ALREADY_DEGRADED;
+  }
+
+  private DataRegion getDataRegionForTimePartitionInfo(TimePartitionInfo timePartitionInfo) {
+    return timePartitionInfo.hasDataRegionRef()
+        ? timePartitionInfo.getDataRegion()
+        : StorageEngine.getInstance().getDataRegion(timePartitionInfo.dataRegionId);
+  }
+
+  private boolean removeTimePartitionInfoAndRelease(TimePartitionInfo timePartitionInfo) {
+    final Map<Long, TimePartitionInfo> timePartitionInfoMapForRegion =
+        timePartitionInfoMap.get(timePartitionInfo.dataRegionId);
+    if (timePartitionInfoMapForRegion == null
+        || !timePartitionInfoMapForRegion.remove(
+            timePartitionInfo.partitionId, timePartitionInfo)) {
+      return false;
     }
+    timePartitionInfoMemoryBlock.release(timePartitionInfo.memSize);
     return true;
+  }
+
+  private boolean removeReplacedTimePartitionInfoAndRelease(TimePartitionInfo timePartitionInfo) {
+    if (!replacedTimePartitionInfos.remove(timePartitionInfo)) {
+      return false;
+    }
+    timePartitionInfoMemoryBlock.release(timePartitionInfo.memSize);
+    return true;
+  }
+
+  private void logDegradedTimePartitionInfo(
+      TimePartitionInfo timePartitionInfo, long memorySizeAfterDegradation) {
+    logger.info(
+        StorageEngineMessages
+            .STORAGE_LOG_DEGRADE_LASTFLUSHTIMEMAP_OF_OLD_TIMEPARTITIONINFO_MEM_SIZE_BED053EE,
+        timePartitionInfo.dataRegionId,
+        timePartitionInfo.partitionId,
+        timePartitionInfo.memSize,
+        memorySizeAfterDegradation);
   }
 
   public void removeTimePartitionInfo(DataRegionId dataRegionId) {
