@@ -1826,8 +1826,10 @@ public class ConsensusPrefetchingQueue {
             continue;
           }
           if (!restorePayloadForDelivery(event)) {
+            // The priority queue can return the same head immediately. Leave it in order for
+            // the next poll and let the broker spend the remaining budget on other regions.
             prefetchingQueue.add(event);
-            continue;
+            return null;
           }
           final DeliveryBatchRecord batchRecord = deliveryBatches.get(event);
           if (Objects.nonNull(batchRecord)) {
@@ -4327,30 +4329,45 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
+  ProgressWALIterator createDeliveryWALIterator(final ProgressWALIterator.DeliveryRange range) {
+    return consensusReqReader instanceof WALNode
+        ? new ProgressWALIterator((WALNode) consensusReqReader, range)
+        : null;
+  }
+
   /** Reads exactly the recorded members in delivery order, including non-local writer records. */
   private List<Tablet> readDeliveryBatch(
       final SubscriptionEvent event, final DeliveryBatchRecord record) {
     final List<ReplayEntryPosition> positions = record.decodePositions();
     final Map<WriterProgress, Integer> members = new HashMap<>();
+    long maximumSearchIndex = Long.MIN_VALUE;
     for (int index = 0; index < positions.size(); index++) {
       final ReplayEntryPosition position = positions.get(index);
       members.put(new WriterProgress(position.physicalTime, position.localSeq), index);
+      maximumSearchIndex = Math.max(maximumSearchIndex, position.searchIndex);
     }
     final List<List<Tablet>> tabletsByMember = new ArrayList<>(positions.size());
     for (int index = 0; index < positions.size(); index++) {
       tabletsByMember.add(null);
     }
-    final ProgressWALIterator iterator = createSubscriptionWALIterator(record.minimumSearchIndex);
-    if (Objects.isNull(iterator)) {
-      return null;
-    }
-    try (final ProgressWALIterator ignored = iterator) {
+    final int writerNodeId = event.getCommitContext().getWriterId().getNodeId();
+    final ProgressWALIterator.DeliveryRange range =
+        new ProgressWALIterator.DeliveryRange(
+            record.minimumSearchIndex,
+            maximumSearchIndex,
+            (physicalTime, nodeId, localSeq) ->
+                nodeId == writerNodeId
+                    && members.containsKey(new WriterProgress(physicalTime, localSeq)));
+    try (final ProgressWALIterator iterator = createDeliveryWALIterator(range)) {
+      if (Objects.isNull(iterator)) {
+        return null;
+      }
       while (!members.isEmpty() && iterator.hasNext()) {
         if (closeRequested || isClosed || isCommitContextOutdated(event.getCommitContext())) {
           return null;
         }
         final IndexedConsensusRequest request = iterator.next();
-        if (request.getNodeId() != event.getCommitContext().getWriterId().getNodeId()) {
+        if (request.getNodeId() != writerNodeId) {
           continue;
         }
         final WriterProgress progress = toWriterProgress(request);

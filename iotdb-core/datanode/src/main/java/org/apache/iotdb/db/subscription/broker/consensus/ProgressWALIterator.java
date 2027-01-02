@@ -78,6 +78,54 @@ public class ProgressWALIterator implements Closeable, Iterator<IndexedConsensus
   }
 
   /**
+   * A redelivery reads a fixed set of previously materialized requests, independently of the
+   * prefetch cursor and the progress of other writers.
+   */
+  record DeliveryRange(
+      long minimumSearchIndex, long maximumSearchIndex, WriterProgressCoverage members) {
+    File[] files(final WALNode node) {
+      final File[] files = node.getSortedWalFilesSnapshot();
+      // A single replicated member makes local file boundaries insufficient for this batch.
+      if (files == null || files.length == 0 || minimumSearchIndex < 0) {
+        return files;
+      }
+      // A file can contain entries equal to its start index, so the upper bound is inclusive.
+      final int first =
+          Math.max(0, WALFileUtils.binarySearchFileBySearchIndex(files, minimumSearchIndex));
+      int low = 0;
+      int high = files.length;
+      while (low < high) {
+        final int middle = (low + high) >>> 1;
+        if (WALFileUtils.parseStartSearchIndex(files[middle].getName()) <= maximumSearchIndex) {
+          low = middle + 1;
+        } else {
+          high = middle;
+        }
+      }
+      final int last = Math.max(first, low - 1);
+      return Arrays.copyOfRange(files, first, last + 1);
+    }
+
+    int firstEntry(final WALMetaData metadata) {
+      final int size = metadata.getBuffersSize().size();
+      final List<Long> times = metadata.getPhysicalTimes();
+      final List<Short> nodes = metadata.getNodeIds();
+      final List<Long> sequences = metadata.getLocalSeqs();
+      if (times.size() != size || nodes.size() != size || sequences.size() != size) {
+        return 0;
+      }
+      // Entry ordinals include other writers and fragments. Start at the first matching fragment
+      // and let the normal reader assemble and verify the complete request.
+      for (int index = 0; index < size; index++) {
+        if (members.isCovered(times.get(index), nodes.get(index), sequences.get(index))) {
+          return index;
+        }
+      }
+      return size;
+    }
+  }
+
+  /**
    * One shared budget for all WAL probes and reads in a prefetch round. The time limit is
    * cooperative: it starts with the first WAL probe, is checked between operations, and cannot
    * interrupt a single file read. Queue housekeeping must not consume the scan's time slice.
@@ -131,6 +179,7 @@ public class ProgressWALIterator implements Closeable, Iterator<IndexedConsensus
   private final File logDirectory;
   private long minimumSearchIndex;
   private final WALNode liveWalNode;
+  private final DeliveryRange deliveryRange;
   private final LongSupplier nanoTime;
   private File[] walFiles;
   private long[] walFileVersionIds;
@@ -187,6 +236,10 @@ public class ProgressWALIterator implements Closeable, Iterator<IndexedConsensus
     this(liveWalNode.getLogDirectory(), startSearchIndex, liveWalNode);
   }
 
+  ProgressWALIterator(final WALNode node, final DeliveryRange range) {
+    this(node.getLogDirectory(), range.minimumSearchIndex(), node, System::nanoTime, range);
+  }
+
   private ProgressWALIterator(
       final File logDirectory, final long startSearchIndex, final WALNode liveWalNode) {
     this(logDirectory, startSearchIndex, liveWalNode, System::nanoTime);
@@ -198,9 +251,19 @@ public class ProgressWALIterator implements Closeable, Iterator<IndexedConsensus
       final long startSearchIndex,
       final WALNode liveWalNode,
       final LongSupplier nanoTime) {
+    this(logDirectory, startSearchIndex, liveWalNode, nanoTime, null);
+  }
+
+  private ProgressWALIterator(
+      final File logDirectory,
+      final long startSearchIndex,
+      final WALNode liveWalNode,
+      final LongSupplier nanoTime,
+      final DeliveryRange deliveryRange) {
     this.logDirectory = logDirectory;
     this.minimumSearchIndex = startSearchIndex;
     this.liveWalNode = liveWalNode;
+    this.deliveryRange = deliveryRange;
     this.nanoTime = nanoTime;
     refreshFileList();
   }
@@ -219,7 +282,10 @@ public class ProgressWALIterator implements Closeable, Iterator<IndexedConsensus
       return;
     }
 
-    final File[] discoveredWalFiles = WALFileUtils.listAllWALFiles(logDirectory);
+    final File[] discoveredWalFiles =
+        deliveryRange == null
+            ? WALFileUtils.listAllWALFiles(logDirectory)
+            : deliveryRange.files(liveWalNode);
     if (discoveredWalFiles == null) {
       // A failed listing says nothing about the known files or the replay cursor.
       if (walFiles == null) {
@@ -763,7 +829,8 @@ public class ProgressWALIterator implements Closeable, Iterator<IndexedConsensus
         if (flushed != null && !shouldSkip(flushed)) {
           return flushed;
         }
-        if (reopenLiveSnapshotReader()) {
+        // A missing delivery member can be retried from a fresh snapshot on the next poll.
+        if (deliveryRange == null && reopenLiveSnapshotReader()) {
           continue;
         }
         return null;
@@ -1002,19 +1069,23 @@ public class ProgressWALIterator implements Closeable, Iterator<IndexedConsensus
           useLiveSnapshot
               ? new ProgressWALReader(walFile, snapshot)
               : new ProgressWALReader(walFile);
-      if (!skipEntries(reader, skipEntries)) {
+      final int startEntry =
+          deliveryRange != null && skipEntries == 0
+              ? deliveryRange.firstEntry(reader.getMetaData())
+              : skipEntries;
+      if (!skipEntries(reader, startEntry)) {
         throw new EOFException(
             String.format(
                 DataNodePipeMessages
                     .MESSAGE_FAILED_TO_REOPEN_WAL_FILE_ARG_AT_ENTRY_OFFSET_ARG_ITERATOR_COULD_NOT_SKIP_TO_THE_REQUESTED_POSITION_332B3AD9,
                 walFile.getName(),
-                skipEntries));
+                startEntry));
       }
       currentReader = reader;
       currentFileIndex = fileIndex;
       currentReaderVersionId = versionId;
       currentReaderUsesLiveSnapshot = useLiveSnapshot;
-      consumedEntryCountInCurrentFile = skipEntries;
+      consumedEntryCountInCurrentFile = startEntry;
       retryCurrentReader = false;
       missingRetryFileObserved = false;
       currentReaderRetryDetail = null;
