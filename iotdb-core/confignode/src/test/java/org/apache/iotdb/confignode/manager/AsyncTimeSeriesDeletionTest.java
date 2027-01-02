@@ -313,21 +313,21 @@ public class AsyncTimeSeriesDeletionTest {
     table.addColumnSchema(new FieldColumnSchema("s", TSDataType.INT32));
     when(schemaManager.getTableAndStatusIfExists("test", "t"))
         .thenReturn(Optional.of(new Pair<>(table, TableNodeStatus.USING)));
-    assertEquals(
-        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
-        manager.alterTableDropColumn(dropColumnRequest("query", "s")).getCode());
-    assertTrue(
-        manager
-            .alterTableDropColumn(dropColumnRequest("query", "s"))
-            .getMessage()
-            .contains("asynchronous"));
+    final TSStatus initialSubmission =
+        manager.alterTableDropColumn(dropColumnRequest("query", "s"));
+    assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), initialSubmission.getCode());
+    assertTrue(initialSubmission.getMessage().contains("procedure_id = 1"));
+    final TSStatus duplicateSubmission =
+        manager.alterTableDropColumn(dropColumnRequest("query", "s"));
+    assertTrue(duplicateSubmission.getMessage().contains("procedure_id = 1"));
     assertEquals(
         TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode(),
         manager.alterTableDropColumn(dropColumnRequest("another", "s")).getCode());
     completed.add(running.remove(1L));
-    assertEquals(
-        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
-        manager.alterTableDropColumn(dropColumnRequest("query", "s")).getCode());
+    final TSStatus completedSubmission =
+        manager.alterTableDropColumn(dropColumnRequest("query", "s"));
+    assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), completedSubmission.getCode());
+    assertTrue(completedSubmission.getMessage().contains("procedure_id = 1"));
     verify(executor, times(1)).submitProcedureAndPersist(any());
   }
 
@@ -356,14 +356,18 @@ public class AsyncTimeSeriesDeletionTest {
     when(schemaManager.getTableAndStatusIfExists("test", "t"))
         .thenReturn(Optional.of(new Pair<>(table, TableNodeStatus.USING)));
 
-    assertEquals(
-        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
-        manager.dropTable(dropTableRequest("query", false)).getCode());
-    assertTrue(
-        manager.dropTable(dropTableRequest("query", false)).getMessage().contains("asynchronous"));
+    final TSStatus initialSubmission = manager.dropTable(dropTableRequest("query", false));
+    assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), initialSubmission.getCode());
+    assertTrue(initialSubmission.getMessage().contains("procedure_id = 1"));
+    final TSStatus duplicateSubmission = manager.dropTable(dropTableRequest("query", false));
+    assertTrue(duplicateSubmission.getMessage().contains("procedure_id = 1"));
     assertEquals(
         TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode(),
         manager.dropTable(dropTableRequest("another", false)).getCode());
+    completed.add(running.remove(1L));
+    final TSStatus completedSubmission = manager.dropTable(dropTableRequest("query", false));
+    assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), completedSubmission.getCode());
+    assertTrue(completedSubmission.getMessage().contains("procedure_id = 1"));
     verify(executor, times(1)).submitProcedureAndPersist(any());
   }
 
@@ -643,7 +647,9 @@ public class AsyncTimeSeriesDeletionTest {
     final int capacity = config.getTimeseriesDeletionQueueCapacity();
     config.setTimeseriesDeletionQueueCapacity(1);
     try {
-      manager.deleteTimeSeries("first", pattern("root.async.d.s1"), false, false);
+      final TSStatus initialSubmission =
+          manager.deleteTimeSeries("first", pattern("root.async.d.s1"), false, false);
+      assertTrue(initialSubmission.getMessage().contains("ProcedureId = 1"));
       assertEquals(
           TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode(),
           manager.deleteTimeSeries("overlap", pattern("root.async.**"), false, false).getCode());
@@ -651,9 +657,10 @@ public class AsyncTimeSeriesDeletionTest {
           TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode(),
           manager.deleteTimeSeries("full", pattern("root.async.d.s2"), false, false).getCode());
       // Repeating an accepted request succeeds even when its queue is full.
-      assertEquals(
-          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
-          manager.deleteTimeSeries("first", pattern("root.async.d.s1"), false, false).getCode());
+      final TSStatus duplicateSubmission =
+          manager.deleteTimeSeries("first", pattern("root.async.d.s1"), false, false);
+      assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), duplicateSubmission.getCode());
+      assertTrue(duplicateSubmission.getMessage().contains("ProcedureId = 1"));
       verify(executor, times(1)).submitProcedureAndPersist(any());
     } finally {
       config.setTimeseriesDeletionQueueCapacity(capacity);

@@ -448,6 +448,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       ConfigNodeClientManager.getInstance();
   private static final IClientManager<Integer, AINodeClient> AI_NODE_CLIENT_MANAGER =
       AINodeClientManager.getInstance();
+  private final IClientManager<ConfigRegionId, ConfigNodeClient> configNodeClientManager;
   private static final String REDUCED_EXTRACTOR_MODE_SNAPSHOT_KEY =
       PipeParameters.KeyReducer.reduce(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY);
 
@@ -456,6 +457,15 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     private static final ClusterConfigTaskExecutor INSTANCE = new ClusterConfigTaskExecutor();
 
     private ClusterConfigTaskExecutorHolder() {}
+  }
+
+  private ClusterConfigTaskExecutor() {
+    this(CONFIG_NODE_CLIENT_MANAGER);
+  }
+
+  ClusterConfigTaskExecutor(
+      final IClientManager<ConfigRegionId, ConfigNodeClient> configNodeClientManager) {
+    this.configNodeClientManager = configNodeClientManager;
   }
 
   private static final SettableFuture<ConfigTaskResult> SUBSCRIPTION_NOT_ENABLED_ERROR_FUTURE;
@@ -1722,7 +1732,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   public SettableFuture<ConfigTaskResult> showDeleteTimeSeriesProgress(Long procedureId) {
     final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
     try (ConfigNodeClient client =
-        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+        configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TShowDeleteTimeSeriesProceduresResp response = client.showDeleteTimeSeriesProcedures();
       if (response.getStatus().getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         List<TDeleteTimeSeriesProcedureInfo> procedures = response.getProcedureInfoList();

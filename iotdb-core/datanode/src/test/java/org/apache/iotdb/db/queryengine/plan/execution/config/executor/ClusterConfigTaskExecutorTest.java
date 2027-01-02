@@ -18,10 +18,18 @@
 
 package org.apache.iotdb.db.queryengine.plan.execution.config.executor;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.client.IClientManager;
+import org.apache.iotdb.commons.consensus.ConfigRegionId;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.confignode.rpc.thrift.TDeleteTimeSeriesProcedureInfo;
+import org.apache.iotdb.confignode.rpc.thrift.TShowDeleteTimeSeriesProceduresResp;
+import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
+import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
+import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigTaskResult;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeStatement;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
@@ -30,6 +38,7 @@ import org.apache.iotdb.rpc.TSStatusCode;
 import org.junit.Test;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 
@@ -37,8 +46,55 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class ClusterConfigTaskExecutorTest {
+
+  @Test
+  public void testShowDeleteTimeSeriesProgressFiltersByProcedureId() throws Exception {
+    final ConfigNodeClient client = mock(ConfigNodeClient.class);
+    final IClientManager<ConfigRegionId, ConfigNodeClient> clientManager =
+        mockConfigNodeClientManager(client);
+    when(client.showDeleteTimeSeriesProcedures())
+        .thenReturn(
+            new TShowDeleteTimeSeriesProceduresResp(
+                    new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()))
+                .setProcedureInfoList(
+                    List.of(
+                        new TDeleteTimeSeriesProcedureInfo(
+                            1, "first", "root.sg.d.s1", "RUNNING", "DELETE"),
+                        new TDeleteTimeSeriesProcedureInfo(
+                            2, "second", "root.sg.d.s2", "RUNNING", "DELETE"))));
+
+    final ConfigTaskResult result =
+        new ClusterConfigTaskExecutor(clientManager).showDeleteTimeSeriesProgress(2L).get();
+
+    assertEquals(1, result.getResultSet().getPositionCount());
+    assertEquals(2L, result.getResultSet().getColumn(0).getLong(0));
+  }
+
+  @Test
+  public void testShowDeleteTimeSeriesProgressWithoutFilterReturnsAllProcedures() throws Exception {
+    final ConfigNodeClient client = mock(ConfigNodeClient.class);
+    final IClientManager<ConfigRegionId, ConfigNodeClient> clientManager =
+        mockConfigNodeClientManager(client);
+    when(client.showDeleteTimeSeriesProcedures())
+        .thenReturn(
+            new TShowDeleteTimeSeriesProceduresResp(
+                    new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()))
+                .setProcedureInfoList(
+                    List.of(
+                        new TDeleteTimeSeriesProcedureInfo(
+                            1, "first", "root.sg.d.s1", "RUNNING", "DELETE"),
+                        new TDeleteTimeSeriesProcedureInfo(
+                            2, "second", "root.sg.d.s2", "RUNNING", "DELETE"))));
+
+    final ConfigTaskResult result =
+        new ClusterConfigTaskExecutor(clientManager).showDeleteTimeSeriesProgress(null).get();
+
+    assertEquals(2, result.getResultSet().getPositionCount());
+  }
 
   @Test
   public void testCreatePipeDuplicateNormalizedSourceKeysReturnPipeError() {
@@ -224,5 +280,14 @@ public class ClusterConfigTaskExecutorTest {
 
     assertEquals(
         "connector-timeout", historySourceParameters.getAttribute().get("connector.timeout"));
+  }
+
+  @SuppressWarnings("unchecked")
+  private static IClientManager<ConfigRegionId, ConfigNodeClient> mockConfigNodeClientManager(
+      final ConfigNodeClient client) throws Exception {
+    final IClientManager<ConfigRegionId, ConfigNodeClient> clientManager =
+        mock(IClientManager.class);
+    when(clientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)).thenReturn(client);
+    return clientManager;
   }
 }
