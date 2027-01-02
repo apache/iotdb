@@ -20,10 +20,9 @@ package org.apache.iotdb.calc.utils;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.column.DictionaryColumn;
 import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
-import org.apache.tsfile.read.common.block.column.VariantColumn;
-import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
 
 /** Utilities for copying column values into a {@link ColumnBuilder}. */
 public class ColumnWriteUtils {
@@ -31,20 +30,14 @@ public class ColumnWriteUtils {
   private ColumnWriteUtils() {}
 
   /**
-   * Writes the non-null value at {@code index} of {@code column} into {@code builder}.
+   * Writes the value at {@code index} of {@code column} into {@code builder}.
    *
-   * <p>{@link VariantColumnBuilder#write(Column, int)} casts the column to {@code VariantColumn},
-   * which fails for a VARIANT column wrapped by a {@code RunLengthEncodedColumn} (e.g. a filled
-   * constant/previous value) or a {@code DictionaryColumn}. This resolves the wrapped column and
-   * its inner position before writing, so copying a wrapped VARIANT column works; any other builder
-   * or column keeps the original direct write.
+   * <p>VARIANT columns wrapped by {@link RunLengthEncodedColumn}/{@link DictionaryColumn} are
+   * unwrapped and their inner position is resolved before writing; other columns keep the original
+   * direct write.
    */
   public static void writeValue(ColumnBuilder builder, Column column, int index) {
-    if (column.isNull(index)) {
-      builder.appendNull();
-      return;
-    }
-    if (!(builder instanceof VariantColumnBuilder)) {
+    if (column.getDataType() != TSDataType.VARIANT) {
       builder.write(column, index);
       return;
     }
@@ -61,10 +54,6 @@ public class ColumnWriteUtils {
         break;
       }
     }
-    if (source instanceof VariantColumn variant) {
-      builder.write(variant, sourceIndex);
-    } else {
-      builder.writeTsPrimitiveType(column.getTsPrimitiveType(index));
-    }
+    builder.write(source, sourceIndex);
   }
 }

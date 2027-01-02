@@ -21,9 +21,12 @@ package org.apache.iotdb.calc.utils;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.column.DictionaryColumn;
+import org.apache.tsfile.read.common.block.column.IntColumn;
 import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
 import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
 import org.junit.Test;
+
+import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
 
@@ -63,6 +66,14 @@ public class ColumnWriteUtilsTest {
     assertEquals(42L, result.getLong(0));
     assertEquals(TSDataType.INT32, result.getTsPrimitiveType(1).getDataType());
     assertEquals(7, result.getInt(1));
+  }
+
+  @Test(expected = ClassCastException.class)
+  public void testRejectNonVariantColumnForVariantBuilder() {
+    ColumnWriteUtils.writeValue(
+        new VariantColumnBuilder(null, 1),
+        new IntColumn(1, Optional.empty(), new int[] {7}),
+        0);
   }
 
   @Test
