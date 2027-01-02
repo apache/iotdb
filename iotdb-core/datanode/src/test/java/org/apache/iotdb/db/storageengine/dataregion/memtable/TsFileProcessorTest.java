@@ -102,6 +102,7 @@ import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.Mockito;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -3308,6 +3309,66 @@ public class TsFileProcessorTest {
     }
     assertEquals(0, databaseInfo.getMemCost());
     assertTrue(databaseInfo.getWriteMemoryManager().getMemoryBlocks().isEmpty());
+  }
+
+  // Under memory rejection, avoid flushing a peer processor whose partition watermark can affect
+  // this write.
+  @Test
+  public void testMemoryPressureDoesNotFlushAnotherProcessorInSameTimePartition() throws Exception {
+    final boolean originalEnableSeparateData = config.isEnableSeparateData();
+    config.setEnableSeparateData(true);
+    processor = newTestProcessor(filePath);
+    final long timePartitionId = 10;
+    processor.setTimeRangeId(timePartitionId);
+
+    final TsFileProcessor samePartitionProcessor = Mockito.mock(TsFileProcessor.class);
+    final TsFileProcessor otherPartitionProcessor = Mockito.mock(TsFileProcessor.class);
+    final IMemTable samePartitionMemTable = Mockito.mock(IMemTable.class);
+    final IMemTable otherPartitionMemTable = Mockito.mock(IMemTable.class);
+    Mockito.when(samePartitionProcessor.getTimeRangeId()).thenReturn(timePartitionId);
+    Mockito.when(otherPartitionProcessor.getTimeRangeId()).thenReturn(timePartitionId + 1);
+    Mockito.when(samePartitionProcessor.isSameTimePartition(processor)).thenReturn(true);
+    Mockito.when(otherPartitionProcessor.isSameTimePartition(processor)).thenReturn(false);
+    Mockito.when(samePartitionProcessor.getWorkMemTable()).thenReturn(samePartitionMemTable);
+    Mockito.when(otherPartitionProcessor.getWorkMemTable()).thenReturn(otherPartitionMemTable);
+    Mockito.when(samePartitionProcessor.getWorkMemTableRamCost()).thenReturn(1L);
+    Mockito.when(otherPartitionProcessor.getWorkMemTableRamCost()).thenReturn(1L);
+    Mockito.when(samePartitionProcessor.trySelectWorkMemTableForFlush(samePartitionMemTable))
+        .thenReturn(new TsFileProcessor.MemTableFlushSelection(1L, true));
+    Mockito.when(otherPartitionProcessor.trySelectWorkMemTableForFlush(otherPartitionMemTable))
+        .thenReturn(new TsFileProcessor.MemTableFlushSelection(1L, true));
+    Mockito.when(samePartitionMemTable.shouldFlush()).thenReturn(true);
+    Mockito.when(otherPartitionMemTable.shouldFlush()).thenReturn(true);
+    databaseInfo.getAllReportedTsp().clear();
+    databaseInfo.getAllReportedTsp().add(samePartitionProcessor);
+    databaseInfo.getAllReportedTsp().add(otherPartitionProcessor);
+
+    final int originalWait = config.getMaxWaitingTimeWhenInsertBlocked();
+    final int originalPeriod = config.getCheckPeriodWhenInsertBlocked();
+    try (WriteMemoryBlock pressure =
+        databaseInfo
+            .getWriteMemoryManager()
+            .createBlock("pressure", WriteMemoryBlock.Category.TSFILE_METADATA)) {
+      pressure.add((long) SystemInfo.getInstance().getRejectThreshold() + 1);
+      databaseInfo.setNeedToReportToSystem(true);
+      config.setMaxWaitingTimeWhenInsertBlocked(0);
+      config.setCheckPeriodWhenInsertBlocked(1);
+
+      final TSRecord record = new TSRecord(deviceId, 1);
+      record.addTuple(DataPoint.getDataPoint(TSDataType.TEXT, "text", "payload"));
+      Assert.assertThrows(
+          WriteProcessRejectException.class,
+          () -> processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]));
+
+      Mockito.verify(samePartitionProcessor, Mockito.never()).submitAFlushTask();
+      Mockito.verify(otherPartitionProcessor, Mockito.atLeastOnce()).submitAFlushTask();
+    } finally {
+      config.setMaxWaitingTimeWhenInsertBlocked(originalWait);
+      config.setCheckPeriodWhenInsertBlocked(originalPeriod);
+      SystemInfo.getInstance().resetDatabaseStatus(databaseInfo);
+      processor.putMemTableBackAndClose();
+      config.setEnableSeparateData(originalEnableSeparateData);
+    }
   }
 
   @Test

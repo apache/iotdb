@@ -101,6 +101,8 @@ import org.apache.iotdb.db.storageengine.load.LoadTsFileManager;
 import org.apache.iotdb.db.storageengine.load.metrics.LoadTsFileCostMetricsSet;
 import org.apache.iotdb.db.storageengine.rescon.memory.MemTableManager;
 import org.apache.iotdb.db.storageengine.rescon.memory.SystemInfo;
+import org.apache.iotdb.db.storageengine.rescon.memory.TimePartitionInfo;
+import org.apache.iotdb.db.storageengine.rescon.memory.TimePartitionManager;
 import org.apache.iotdb.db.storageengine.rescon.memory.WriteMemoryBlock;
 import org.apache.iotdb.db.utils.EnvironmentUtils;
 import org.apache.iotdb.db.utils.constant.TestConstant;
@@ -123,6 +125,7 @@ import org.apache.tsfile.read.expression.QueryExpression;
 import org.apache.tsfile.read.query.dataset.QueryDataSet;
 import org.apache.tsfile.read.reader.IPointReader;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.TsFileWriter;
 import org.apache.tsfile.write.record.TSRecord;
 import org.apache.tsfile.write.record.Tablet;
@@ -136,6 +139,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Ignore;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -160,6 +164,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.apache.iotdb.db.queryengine.plan.statement.StatementTestUtils.genInsertRowNode;
@@ -935,6 +940,8 @@ public class DataRegionTest {
     }
   }
 
+  // The second sorted Tablet overlaps the first flush through timestamp 99 and continues to 149.
+  // The overlapping prefix must be unsequence and the newer suffix sequence.
   @Test
   public void testIoTDBTabletWriteAndSyncClose()
       throws QueryProcessException, IllegalPathException, WriteProcessException {
@@ -991,7 +998,7 @@ public class DataRegionTest {
     Assert.assertEquals(hashCode2, Arrays.hashCode((long[]) columns[1]));
     dataRegion.syncCloseAllWorkingTsFileProcessors();
 
-    for (int r = 50; r < 149; r++) {
+    for (int r = 50; r < 150; r++) {
       times[r - 50] = r;
       ((int[]) columns[0])[r - 50] = 1;
       ((long[]) columns[1])[r - 50] = 1;
@@ -1707,6 +1714,451 @@ public class DataRegionTest {
     assertInsertRowsTypeRetryKeepsSuccessfulFragments(true);
   }
 
+  // A retry flush may advance the partition watermark again, so reclassify every unprocessed row.
+  @Test
+  public void testInsertRowsRetryReclassifiesAfterFlushTimeAdvance() throws Exception {
+    assertInsertRowsRetryReclassifiesAfterFlushTimeAdvance(false);
+  }
+
+  // The one-device batch retry must also rebuild its remaining groups after another flush advances
+  // the watermark.
+  @Test
+  public void testInsertRowsOfOneDeviceRetryReclassifiesAfterFlushTimeAdvance() throws Exception {
+    assertInsertRowsRetryReclassifiesAfterFlushTimeAdvance(true);
+  }
+
+  // Flush a marked sequence processor before classifying a late row against its new watermark.
+  @Test
+  public void testInsertRowFlushesMarkedPartitionBeforeClassification() throws Exception {
+    final boolean originalEnableSeparateData = config.isEnableSeparateData();
+    config.setEnableSeparateData(true);
+    final String devicePath = "root.flush_marked_before_classification";
+    final HookedDataRegion dataRegion1 = new HookedDataRegion(systemDir, devicePath);
+    try {
+      for (long time : new long[] {10, 20}) {
+        final TSRecord record = new TSRecord(devicePath, time);
+        record.addTuple(
+            DataPoint.getDataPoint(TSDataType.INT64, measurementId, String.valueOf(time)));
+        dataRegion1.insert(buildInsertRowNodeByTSRecord(record));
+        if (time == 10) {
+          dataRegion1.syncCloseAllWorkingTsFileProcessors();
+        }
+      }
+
+      final TsFileProcessor markedSequenceProcessor =
+          dataRegion1.getWorkSequenceTsFileProcessors().iterator().next();
+      markedSequenceProcessor.getWorkMemTable().setShouldFlush();
+
+      final TSRecord lateRecord = new TSRecord(devicePath, 15);
+      lateRecord.addTuple(
+          DataPoint.getDataPoint(TSDataType.INT64, measurementId, String.valueOf(15)));
+      final InsertRowNode lateRowNode = buildInsertRowNodeByTSRecord(lateRecord);
+      dataRegion1.insert(lateRowNode);
+
+      Assert.assertTrue(dataRegion1.getWorkSequenceTsFileProcessors().isEmpty());
+      Assert.assertEquals(1, dataRegion1.getWorkUnsequenceTsFileProcessors().size());
+      Assert.assertEquals(
+          20L,
+          dataRegion1
+              .getLastFlushTimeMap()
+              .getFlushedTime(
+                  TimePartitionUtils.getTimePartitionId(15), lateRowNode.getDeviceID()));
+    } finally {
+      dataRegion1.syncDeleteDataFiles();
+      config.setEnableSeparateData(originalEnableSeparateData);
+    }
+  }
+
+  // If eviction skips a partition while its DataRegion is writing, the final unlock retries it and
+  // releases the manager's retained memory accounting without waiting for another flush.
+  @Test
+  public void testDeferredFlushTimeMapDegradationRetriesAfterWriteUnlock() throws Exception {
+    final boolean originalEnableSeparateData = config.isEnableSeparateData();
+    final TimePartitionManager timePartitionManager = TimePartitionManager.getInstance();
+    final long previousMemoryThreshold =
+        IoTDBDescriptor.getInstance()
+            .getMemoryConfig()
+            .getTimePartitionInfoMemoryManager()
+            .getTotalMemorySizeInBytes();
+    final long partitionId =
+        TimePartitionUtils.getTimePartitionId(
+            System.currentTimeMillis() + 10 * TimePartitionUtils.getTimePartitionInterval());
+    final IDeviceID flushDevice =
+        IDeviceID.Factory.DEFAULT_FACTORY.create("root.deferred_degrade.device");
+    final DataRegionId dataRegionId = new DataRegionId(dataRegion.getDataRegionId());
+    final CountDownLatch writeLockAcquired = new CountDownLatch(1);
+    final CountDownLatch releaseWriteLock = new CountDownLatch(1);
+    final Thread lockHolder =
+        new Thread(
+            () -> {
+              dataRegion.writeLock("test-deferred-flush-time-map-degradation");
+              writeLockAcquired.countDown();
+              try {
+                releaseWriteLock.await();
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              } finally {
+                dataRegion.writeUnlock();
+              }
+            });
+    try {
+      config.setEnableSeparateData(true);
+      dataRegion.getLastFlushTimeMap().checkAndCreateFlushedTimePartition(partitionId, true);
+      dataRegion
+          .getLastFlushTimeMap()
+          .updateMultiDeviceFlushedTime(partitionId, Collections.singletonMap(flushDevice, 10L));
+      timePartitionManager.setTimePartitionInfoMemoryThreshold(0);
+      timePartitionManager.registerTimePartitionInfo(
+          new TimePartitionInfo(dataRegionId, partitionId, false, Long.MAX_VALUE, 0, dataRegion));
+
+      lockHolder.start();
+      Assert.assertTrue(writeLockAcquired.await(5, TimeUnit.SECONDS));
+      timePartitionManager.updateAfterFlushing(dataRegionId, partitionId, 100L, 64L, false);
+      Assert.assertFalse(dataRegion.isFlushTimeMapDegraded(partitionId));
+      Assert.assertNotNull(timePartitionManager.getTimePartitionInfo(dataRegionId, partitionId));
+
+      releaseWriteLock.countDown();
+      lockHolder.join(5000);
+      Assert.assertFalse(lockHolder.isAlive());
+      Assert.assertTrue(dataRegion.isFlushTimeMapDegraded(partitionId));
+      Assert.assertNull(timePartitionManager.getTimePartitionInfo(dataRegionId, partitionId));
+    } finally {
+      releaseWriteLock.countDown();
+      if (lockHolder.isAlive()) {
+        lockHolder.join(5000);
+      }
+      timePartitionManager.removeTimePartitionInfo(dataRegionId);
+      timePartitionManager.setTimePartitionInfoMemoryThreshold(previousMemoryThreshold);
+      config.setEnableSeparateData(originalEnableSeparateData);
+    }
+  }
+
+  @Test
+  public void testDeferredFlushTimeMapDegradationRetriesAfterFailedReadLock() throws Exception {
+    final boolean originalEnableSeparateData = config.isEnableSeparateData();
+    final TimePartitionManager timePartitionManager = TimePartitionManager.getInstance();
+    final long previousMemoryThreshold =
+        IoTDBDescriptor.getInstance()
+            .getMemoryConfig()
+            .getTimePartitionInfoMemoryManager()
+            .getTotalMemorySizeInBytes();
+    final long partitionId =
+        TimePartitionUtils.getTimePartitionId(
+            System.currentTimeMillis() + 11 * TimePartitionUtils.getTimePartitionInterval());
+    final IDeviceID flushDevice =
+        IDeviceID.Factory.DEFAULT_FACTORY.create("root.failed_read_lock_degrade.device");
+    final DataRegionId dataRegionId = new DataRegionId(dataRegion.getDataRegionId());
+    final AtomicBoolean readLockAcquired = new AtomicBoolean(true);
+    final CountDownLatch readLockAttemptFinished = new CountDownLatch(1);
+    boolean tsFileManagerWriteLockAcquired = false;
+    final Thread reader =
+        new Thread(
+            () -> {
+              try {
+                readLockAcquired.set(dataRegion.tryReadLock(1_000));
+                if (readLockAcquired.get()) {
+                  dataRegion.readUnlock();
+                }
+              } finally {
+                readLockAttemptFinished.countDown();
+              }
+            });
+    try {
+      config.setEnableSeparateData(true);
+      dataRegion.getLastFlushTimeMap().checkAndCreateFlushedTimePartition(partitionId, true);
+      dataRegion
+          .getLastFlushTimeMap()
+          .updateMultiDeviceFlushedTime(partitionId, Collections.singletonMap(flushDevice, 10L));
+      timePartitionManager.setTimePartitionInfoMemoryThreshold(0);
+      timePartitionManager.registerTimePartitionInfo(
+          new TimePartitionInfo(dataRegionId, partitionId, false, Long.MAX_VALUE, 64L, dataRegion));
+
+      dataRegion.getTsFileManager().writeLock("test-failed-read-lock-degradation");
+      tsFileManagerWriteLockAcquired = true;
+      reader.start();
+      await()
+          .atMost(5, TimeUnit.SECONDS)
+          .until(
+              () ->
+                  Arrays.stream(reader.getStackTrace())
+                      .anyMatch(
+                          stackTraceElement ->
+                              stackTraceElement
+                                  .getMethodName()
+                                  .equals("tryGetTsFileManagerReadLock")));
+
+      Assert.assertFalse(dataRegion.degradeFlushTimeMap(partitionId));
+      Assert.assertFalse(dataRegion.isFlushTimeMapDegraded(partitionId));
+      Assert.assertTrue(readLockAttemptFinished.await(5, TimeUnit.SECONDS));
+      Assert.assertFalse(readLockAcquired.get());
+      Assert.assertTrue(dataRegion.isFlushTimeMapDegraded(partitionId));
+      Assert.assertNull(timePartitionManager.getTimePartitionInfo(dataRegionId, partitionId));
+    } finally {
+      if (tsFileManagerWriteLockAcquired) {
+        dataRegion.getTsFileManager().writeUnlock();
+      }
+      if (reader.isAlive()) {
+        reader.join(5_000);
+      }
+      timePartitionManager.removeTimePartitionInfo(dataRegionId);
+      timePartitionManager.setTimePartitionInfoMemoryThreshold(previousMemoryThreshold);
+      config.setEnableSeparateData(originalEnableSeparateData);
+    }
+  }
+
+  private void assertInsertRowsRetryReclassifiesAfterFlushTimeAdvance(final boolean oneDevice)
+      throws Exception {
+    final boolean originalEnableSeparateData = config.isEnableSeparateData();
+    config.setEnableSeparateData(true);
+    final String devicePath =
+        oneDevice ? "root.retry_reclassify_one_device" : "root.retry_reclassify";
+    final HookedDataRegion dataRegion1 = new HookedDataRegion(systemDir, devicePath);
+    try {
+      final TSRecord existingRecord = new TSRecord(devicePath, 5);
+      existingRecord.addTuple(
+          DataPoint.getDataPoint(TSDataType.INT32, measurementId, String.valueOf(5)));
+      dataRegion1.insert(buildInsertRowNodeByTSRecord(existingRecord));
+      final TsFileProcessor initialProcessor =
+          dataRegion1.getWorkSequenceTsFileProcessors().iterator().next();
+
+      final TsFileProcessor retrySequenceProcessor = Mockito.mock(TsFileProcessor.class);
+      final TsFileProcessor retryUnsequenceProcessor = Mockito.mock(TsFileProcessor.class);
+      final long timePartitionId = TimePartitionUtils.getTimePartitionId(5);
+      Mockito.when(retrySequenceProcessor.getTimeRangeId()).thenReturn(timePartitionId);
+      Mockito.when(retryUnsequenceProcessor.getTimeRangeId()).thenReturn(timePartitionId);
+      Mockito.when(retrySequenceProcessor.shouldFlush()).thenReturn(false);
+      Mockito.when(retryUnsequenceProcessor.shouldFlush()).thenReturn(false);
+
+      final AtomicInteger processorLookupCount = new AtomicInteger();
+      final AtomicBoolean retryFlushTimeAdvanced = new AtomicBoolean();
+      final AtomicBoolean remainingRowsWereReclassified = new AtomicBoolean();
+      dataRegion1.setTsFileProcessorSupplier(
+          (partitionId, sequence) -> {
+            if (processorLookupCount.getAndIncrement() < 2) {
+              return initialProcessor;
+            }
+            if (retryFlushTimeAdvanced.get()) {
+              Assert.assertFalse(sequence);
+              remainingRowsWereReclassified.set(true);
+            }
+            return sequence ? retrySequenceProcessor : retryUnsequenceProcessor;
+          });
+
+      final List<Integer> indexList = Arrays.asList(0, 1);
+      final List<InsertRowNode> rows = new ArrayList<>();
+      for (long time : new long[] {3, 7}) {
+        final TSRecord record = new TSRecord(devicePath, time);
+        record.addTuple(
+            DataPoint.getDataPoint(TSDataType.INT64, measurementId, String.valueOf(time)));
+        rows.add(buildInsertRowNodeByTSRecord(record));
+      }
+
+      final org.mockito.stubbing.Answer<Void> advanceRetryFlushTime =
+          invocation -> {
+            if (retryFlushTimeAdvanced.compareAndSet(false, true)) {
+              dataRegion1.flushCallback(
+                  (TsFileProcessor) invocation.getMock(),
+                  Collections.singletonMap(rows.get(0).getDeviceID(), 7L),
+                  System.currentTimeMillis());
+            }
+            return null;
+          };
+      Mockito.doAnswer(advanceRetryFlushTime)
+          .when(retrySequenceProcessor)
+          .insertRows(any(InsertRowsNode.class), any(long[].class));
+      Mockito.doAnswer(advanceRetryFlushTime)
+          .when(retryUnsequenceProcessor)
+          .insertRows(any(InsertRowsNode.class), any(long[].class));
+
+      if (oneDevice) {
+        final InsertRowsOfOneDeviceNode insertRowsNode =
+            new InsertRowsOfOneDeviceNode(new PlanNodeId(""), indexList, rows);
+        insertRowsNode.setTargetPath(new PartialPath(devicePath));
+        dataRegion1.insert(insertRowsNode);
+        Assert.assertTrue(insertRowsNode.getResults().isEmpty());
+      } else {
+        final InsertRowsNode insertRowsNode =
+            new InsertRowsNode(new PlanNodeId(""), indexList, rows);
+        dataRegion1.insert(insertRowsNode);
+        Assert.assertTrue(insertRowsNode.getResults().isEmpty());
+      }
+
+      Assert.assertTrue(retryFlushTimeAdvanced.get());
+      Assert.assertTrue(remainingRowsWereReclassified.get());
+    } finally {
+      dataRegion1.syncDeleteDataFiles();
+      config.setEnableSeparateData(originalEnableSeparateData);
+    }
+  }
+
+  // A type conflict flushes both processors, so later groups must use the updated partition
+  // watermark.
+  @Test
+  public void testInsertRowsReclassifiesRemainingGroupsAfterTypeConflict() throws Exception {
+    assertInsertRowsReclassifiesRemainingGroupsAfterTypeConflict(false);
+  }
+
+  // The one-device batch must rebuild groups left after a type-conflict flush advances the
+  // watermark.
+  @Test
+  public void testInsertRowsOfOneDeviceReclassifiesRemainingGroupsAfterTypeConflict()
+      throws Exception {
+    assertInsertRowsReclassifiesRemainingGroupsAfterTypeConflict(true);
+  }
+
+  // Reclassify remaining row groups when an earlier processor advances another partition's
+  // watermark.
+  @Test
+  public void testInsertRowsReclassifiesRemainingGroupsAfterFlushTimeAdvance() throws Exception {
+    assertInsertRowsReclassifiesRemainingGroupsAfterFlushTimeAdvance(false);
+  }
+
+  // Keep one-device batches safe when a preceding group flushes a later partition.
+  @Test
+  public void testInsertRowsOfOneDeviceReclassifiesRemainingGroupsAfterFlushTimeAdvance()
+      throws Exception {
+    assertInsertRowsReclassifiesRemainingGroupsAfterFlushTimeAdvance(true);
+  }
+
+  private void assertInsertRowsReclassifiesRemainingGroupsAfterFlushTimeAdvance(
+      final boolean oneDevice) throws Exception {
+    final boolean originalEnableSeparateData = config.isEnableSeparateData();
+    config.setEnableSeparateData(true);
+    final String devicePath =
+        oneDevice ? "root.reclassify_rows_flush_one_device" : "root.reclassify_rows_flush";
+    final HookedDataRegion dataRegion1 = new HookedDataRegion(systemDir, devicePath);
+    final TsFileProcessor firstPartitionProcessor = Mockito.mock(TsFileProcessor.class);
+    final TsFileProcessor secondPartitionProcessor = Mockito.mock(TsFileProcessor.class);
+    final long firstTime = 1L;
+    final long secondTime = firstTime + TimePartitionUtils.getTimePartitionInterval();
+    final long firstPartitionId = TimePartitionUtils.getTimePartitionId(firstTime);
+    final long secondPartitionId = TimePartitionUtils.getTimePartitionId(secondTime);
+    final AtomicBoolean aGroupWasReclassifiedAsUnsequence = new AtomicBoolean();
+    Mockito.when(firstPartitionProcessor.getTimeRangeId()).thenReturn(firstPartitionId);
+    Mockito.when(secondPartitionProcessor.getTimeRangeId()).thenReturn(secondPartitionId);
+
+    final List<Integer> indexList = Arrays.asList(0, 1);
+    final List<InsertRowNode> rows = new ArrayList<>();
+    for (long time : new long[] {firstTime, secondTime}) {
+      final TSRecord record = new TSRecord(devicePath, time);
+      record.addTuple(
+          DataPoint.getDataPoint(TSDataType.INT64, measurementId, String.valueOf(time)));
+      rows.add(buildInsertRowNodeByTSRecord(record));
+    }
+    final InsertRowsNode sourceNode = new InsertRowsNode(new PlanNodeId(""), indexList, rows);
+
+    dataRegion1.setTsFileProcessorSupplier(
+        (timePartitionId, sequence) -> {
+          if (!sequence) {
+            aGroupWasReclassifiedAsUnsequence.set(true);
+          }
+          if (timePartitionId == firstPartitionId) {
+            return firstPartitionProcessor;
+          }
+          Assert.assertEquals(secondPartitionId, timePartitionId);
+          return secondPartitionProcessor;
+        });
+    final org.mockito.stubbing.Answer<Void> flushOtherPartition =
+        invocation -> {
+          final TsFileProcessor flushedProcessor = (TsFileProcessor) invocation.getMock();
+          if (flushedProcessor == firstPartitionProcessor) {
+            dataRegion1.flushCallback(
+                secondPartitionProcessor,
+                Collections.singletonMap(rows.get(1).getDeviceID(), secondTime),
+                System.currentTimeMillis());
+          } else {
+            dataRegion1.flushCallback(
+                firstPartitionProcessor,
+                Collections.singletonMap(rows.get(0).getDeviceID(), firstTime),
+                System.currentTimeMillis());
+          }
+          return null;
+        };
+    Mockito.doAnswer(flushOtherPartition)
+        .when(firstPartitionProcessor)
+        .insertRows(any(InsertRowsNode.class), any(long[].class));
+    Mockito.doAnswer(flushOtherPartition)
+        .when(secondPartitionProcessor)
+        .insertRows(any(InsertRowsNode.class), any(long[].class));
+
+    try {
+      if (oneDevice) {
+        final InsertRowsOfOneDeviceNode insertRowsNode =
+            new InsertRowsOfOneDeviceNode(new PlanNodeId(""), indexList, rows);
+        insertRowsNode.setTargetPath(new PartialPath(devicePath));
+        dataRegion1.insert(insertRowsNode);
+        Assert.assertTrue(insertRowsNode.getResults().isEmpty());
+      } else {
+        dataRegion1.insert(sourceNode);
+        Assert.assertTrue(sourceNode.getResults().isEmpty());
+      }
+
+      Assert.assertTrue(aGroupWasReclassifiedAsUnsequence.get());
+      Mockito.verify(firstPartitionProcessor)
+          .insertRows(any(InsertRowsNode.class), any(long[].class));
+      Mockito.verify(secondPartitionProcessor)
+          .insertRows(any(InsertRowsNode.class), any(long[].class));
+    } finally {
+      dataRegion1.syncDeleteDataFiles();
+      config.setEnableSeparateData(originalEnableSeparateData);
+    }
+  }
+
+  private void assertInsertRowsReclassifiesRemainingGroupsAfterTypeConflict(final boolean oneDevice)
+      throws Exception {
+    final boolean originalEnableSeparateData = config.isEnableSeparateData();
+    config.setEnableSeparateData(true);
+    final String devicePath =
+        oneDevice ? "root.reclassify_rows_one_device" : "root.reclassify_rows";
+    final HookedDataRegion dataRegion1 = new HookedDataRegion(systemDir, devicePath);
+    try {
+      final TSRecord initialRecord = new TSRecord(devicePath, 5);
+      initialRecord.addTuple(
+          DataPoint.getDataPoint(TSDataType.INT32, measurementId, String.valueOf(5)));
+      dataRegion1.insert(buildInsertRowNodeByTSRecord(initialRecord));
+      dataRegion1.syncCloseAllWorkingTsFileProcessors();
+
+      for (long time : new long[] {7, 4}) {
+        final TSRecord record = new TSRecord(devicePath, time);
+        record.addTuple(
+            DataPoint.getDataPoint(TSDataType.INT32, measurementId, String.valueOf(time)));
+        dataRegion1.insert(buildInsertRowNodeByTSRecord(record));
+      }
+      Assert.assertEquals(1, dataRegion1.getWorkSequenceTsFileProcessors().size());
+      Assert.assertEquals(1, dataRegion1.getWorkUnsequenceTsFileProcessors().size());
+
+      final List<Integer> indexList = Arrays.asList(0, 1);
+      final List<InsertRowNode> rows = new ArrayList<>();
+      for (long time : new long[] {4, 6}) {
+        final TSRecord record = new TSRecord(devicePath, time);
+        record.addTuple(
+            DataPoint.getDataPoint(TSDataType.INT64, measurementId, String.valueOf(time)));
+        rows.add(buildInsertRowNodeByTSRecord(record));
+      }
+
+      if (oneDevice) {
+        final InsertRowsOfOneDeviceNode insertRowsNode =
+            new InsertRowsOfOneDeviceNode(new PlanNodeId(""), indexList, rows);
+        insertRowsNode.setTargetPath(new PartialPath(devicePath));
+        dataRegion1.insert(insertRowsNode);
+        Assert.assertTrue(insertRowsNode.getResults().isEmpty());
+      } else {
+        final InsertRowsNode insertRowsNode =
+            new InsertRowsNode(new PlanNodeId(""), indexList, rows);
+        dataRegion1.insert(insertRowsNode);
+        Assert.assertTrue(insertRowsNode.getResults().isEmpty());
+      }
+      Assert.assertEquals(
+          7L,
+          dataRegion1
+              .getLastFlushTimeMap()
+              .getFlushedTime(TimePartitionUtils.getTimePartitionId(4), rows.get(0).getDeviceID()));
+    } finally {
+      dataRegion1.syncDeleteDataFiles();
+      config.setEnableSeparateData(originalEnableSeparateData);
+    }
+  }
+
   private void assertInsertRowsTypeRetryKeepsSuccessfulFragments(final boolean oneDevice)
       throws Exception {
     final boolean originalEnableSeparateData = config.isEnableSeparateData();
@@ -1948,6 +2400,198 @@ public class DataRegionTest {
       }
     } finally {
       dataRegion1.syncDeleteDataFiles();
+    }
+  }
+
+  // A flush in the first Tablet partition must reclassify later rows before their processor is
+  // chosen.
+  @Test
+  public void testInsertTabletReclassifiesRemainingPartitionsAfterFlush() throws Exception {
+    assertInsertTabletReclassifiesRemainingPartitionsAfterFlush(true);
+  }
+
+  // A watermark map change without a flush callback must not trigger Tablet reclassification.
+  @Test
+  public void testInsertTabletKeepsInitialClassificationWithoutFlushCallback() throws Exception {
+    assertInsertTabletReclassifiesRemainingPartitionsAfterFlush(false);
+  }
+
+  // Adjacent devices share a sequence range but have different watermarks. Keep the original
+  // unsequence prefix and move all rows equal to either new watermark, including duplicates.
+  @Test
+  public void testInsertTabletReclassifiesMergedRangesPerDevice() throws Exception {
+    final boolean originalEnableSeparateData = config.isEnableSeparateData();
+    config.setEnableSeparateData(true);
+    final HookedDataRegion region =
+        new HookedDataRegion(systemDir, "root.reclassify_tablet_devices");
+    final long t = TimePartitionUtils.getTimePartitionInterval();
+    final long partitionId = TimePartitionUtils.getTimePartitionId(t + 1);
+    final IDeviceID firstDevice = IDeviceID.Factory.DEFAULT_FACTORY.create("root.tablet.d1");
+    final IDeviceID secondDevice = IDeviceID.Factory.DEFAULT_FACTORY.create("root.tablet.d2");
+    final TsFileProcessor firstPartition = Mockito.mock(TsFileProcessor.class);
+    final TsFileProcessor sequenceProcessor = Mockito.mock(TsFileProcessor.class);
+    final TsFileProcessor unsequenceProcessor = Mockito.mock(TsFileProcessor.class);
+    Mockito.when(sequenceProcessor.getTimeRangeId()).thenReturn(partitionId);
+    region.setTsFileProcessorSupplier(
+        (id, sequence) -> {
+          if (id == partitionId) {
+            return sequence ? sequenceProcessor : unsequenceProcessor;
+          }
+          Assert.assertTrue(sequence);
+          return firstPartition;
+        });
+
+    final long[] times = {1, t + 1, t + 2, t + 2, t + 3, t + 1, t + 2, t + 3, t + 4};
+    final InsertTabletNode tablet =
+        new InsertTabletNode(
+            new QueryId("test_write").genPlanNodeId(),
+            new PartialPath("root.reclassify_tablet_devices"),
+            false,
+            new String[] {measurementId},
+            new TSDataType[] {TSDataType.INT64},
+            new MeasurementSchema[] {
+              new MeasurementSchema(measurementId, TSDataType.INT64, TSEncoding.PLAIN)
+            },
+            times,
+            null,
+            new Object[] {times.clone()},
+            times.length) {
+          @Override
+          public IDeviceID getDeviceID(final int rowIdx) {
+            return rowIdx < 5 ? firstDevice : secondDevice;
+          }
+
+          @Override
+          public List<Pair<IDeviceID, Integer>> splitByDevice(final int start, final int end) {
+            return Arrays.asList(new Pair<>(firstDevice, 5), new Pair<>(secondDevice, end));
+          }
+        };
+
+    Mockito.doAnswer(
+            invocation -> {
+              region.flushCallback(
+                  sequenceProcessor,
+                  Map.of(firstDevice, t + 2, secondDevice, t + 3),
+                  System.currentTimeMillis());
+              return null;
+            })
+        .when(firstPartition)
+        .insertTablet(
+            any(InsertTabletNode.class),
+            anyList(),
+            any(TSStatus[].class),
+            anyBoolean(),
+            any(long[].class));
+
+    try {
+      region
+          .getLastFlushTimeMap()
+          .updateMultiDeviceFlushedTime(partitionId, Map.of(firstDevice, t + 1));
+      region.insertTablet(tablet);
+      verifyTabletRanges(sequenceProcessor, new int[] {4, 5}, new int[] {8, 9});
+      verifyTabletRanges(unsequenceProcessor, new int[] {1, 4}, new int[] {5, 8});
+    } finally {
+      region.syncDeleteDataFiles();
+      config.setEnableSeparateData(originalEnableSeparateData);
+    }
+  }
+
+  private static void verifyTabletRanges(TsFileProcessor processor, int[]... expected)
+      throws Exception {
+    @SuppressWarnings("unchecked")
+    final ArgumentCaptor<List<int[]>> ranges = ArgumentCaptor.forClass(List.class);
+    Mockito.verify(processor)
+        .insertTablet(
+            any(InsertTabletNode.class),
+            ranges.capture(),
+            any(TSStatus[].class),
+            anyBoolean(),
+            any(long[].class));
+    Assert.assertArrayEquals(expected, ranges.getValue().toArray(new int[0][]));
+  }
+
+  private void assertInsertTabletReclassifiesRemainingPartitionsAfterFlush(
+      final boolean notifyFlushCallback) throws Exception {
+    final boolean originalEnableSeparateData = config.isEnableSeparateData();
+    config.setEnableSeparateData(true);
+    final HookedDataRegion dataRegion1 = new HookedDataRegion(systemDir, "root.reclassify_tablet");
+    final TsFileProcessor firstPartitionProcessor = Mockito.mock(TsFileProcessor.class);
+    final TsFileProcessor secondPartitionProcessor = Mockito.mock(TsFileProcessor.class);
+    final long firstTime = 1L;
+    final long secondTime = firstTime + TimePartitionUtils.getTimePartitionInterval();
+    final long firstPartitionId = TimePartitionUtils.getTimePartitionId(firstTime);
+    final long secondPartitionId = TimePartitionUtils.getTimePartitionId(secondTime);
+    final AtomicBoolean secondPartitionWasUnsequence = new AtomicBoolean();
+    Mockito.when(secondPartitionProcessor.getTimeRangeId()).thenReturn(secondPartitionId);
+
+    final InsertTabletNode insertTabletNode =
+        new InsertTabletNode(
+            new QueryId("test_write").genPlanNodeId(),
+            new PartialPath("root.reclassify_tablet"),
+            false,
+            new String[] {measurementId},
+            new TSDataType[] {TSDataType.INT64},
+            new MeasurementSchema[] {
+              new MeasurementSchema(measurementId, TSDataType.INT64, TSEncoding.PLAIN)
+            },
+            new long[] {firstTime, secondTime},
+            null,
+            new Object[] {new long[] {firstTime, secondTime}},
+            2);
+
+    dataRegion1.setTsFileProcessorSupplier(
+        (timePartitionId, sequence) -> {
+          if (timePartitionId == firstPartitionId) {
+            Assert.assertTrue(sequence);
+            return firstPartitionProcessor;
+          }
+          Assert.assertEquals(secondPartitionId, timePartitionId);
+          secondPartitionWasUnsequence.set(!sequence);
+          return secondPartitionProcessor;
+        });
+    Mockito.doAnswer(
+            invocation -> {
+              final Map<IDeviceID, Long> flushedTimes =
+                  Collections.singletonMap(insertTabletNode.getDeviceID(1), secondTime);
+              if (notifyFlushCallback) {
+                dataRegion1.flushCallback(
+                    secondPartitionProcessor, flushedTimes, System.currentTimeMillis());
+              } else {
+                dataRegion1
+                    .getLastFlushTimeMap()
+                    .updateMultiDeviceFlushedTime(secondPartitionId, flushedTimes);
+              }
+              return null;
+            })
+        .when(firstPartitionProcessor)
+        .insertTablet(
+            any(InsertTabletNode.class),
+            anyList(),
+            any(TSStatus[].class),
+            anyBoolean(),
+            any(long[].class));
+
+    try {
+      dataRegion1.insertTablet(insertTabletNode);
+
+      Assert.assertEquals(notifyFlushCallback, secondPartitionWasUnsequence.get());
+      Mockito.verify(firstPartitionProcessor)
+          .insertTablet(
+              any(InsertTabletNode.class),
+              anyList(),
+              any(TSStatus[].class),
+              anyBoolean(),
+              any(long[].class));
+      Mockito.verify(secondPartitionProcessor)
+          .insertTablet(
+              any(InsertTabletNode.class),
+              anyList(),
+              any(TSStatus[].class),
+              anyBoolean(),
+              any(long[].class));
+    } finally {
+      dataRegion1.syncDeleteDataFiles();
+      config.setEnableSeparateData(originalEnableSeparateData);
     }
   }
 
