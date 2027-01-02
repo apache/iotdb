@@ -35,6 +35,38 @@ public class DelayAnalyzerTest {
    * ensure CDF logic is correct.
    */
   @Test
+  public void testBatchUpdateRecordsTheSameSamplesAsPerRowUpdates() {
+    DelayAnalyzer perRow = new DelayAnalyzer(100, false);
+    DelayAnalyzer batched = new DelayAnalyzer(100, false);
+    long now = System.currentTimeMillis();
+    long[] times = new long[250];
+    for (int i = 0; i < times.length; i++) {
+      times[i] = now - (i % 100);
+    }
+
+    for (long generationTime : times) {
+      perRow.update(generationTime, now);
+    }
+    // A batch is applied in one call; ranges may be split across calls like a tablet split by
+    // device and time partition.
+    batched.update(times, 0, 120, now);
+    batched.update(times, 120, times.length, now);
+
+    Assert.assertEquals(perRow.getTotalSamples(), batched.getTotalSamples());
+    Assert.assertEquals(perRow.getDelayQuantile(1.0), batched.getDelayQuantile(1.0));
+    Assert.assertEquals(perRow.getDelayQuantile(0.5), batched.getDelayQuantile(0.5));
+    Assert.assertEquals(perRow.getDelayQuantile(0.99), batched.getDelayQuantile(0.99));
+  }
+
+  @Test
+  public void testEmptyBatchUpdateChangesNothing() {
+    DelayAnalyzer analyzer = new DelayAnalyzer(100, false);
+    analyzer.update(new long[0], 0, 0, System.currentTimeMillis());
+    Assert.assertEquals(0, analyzer.getTotalSamples());
+    Assert.assertEquals(0, analyzer.getDelayQuantile(0.99));
+  }
+
+  @Test
   public void testBasicQuantileCalculation() {
     // Window size of 100
     DelayAnalyzer analyzer = new DelayAnalyzer(100, false);

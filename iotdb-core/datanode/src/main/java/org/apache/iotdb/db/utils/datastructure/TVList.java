@@ -680,8 +680,38 @@ public abstract class TVList implements WALEntryValue {
 
   protected void checkExpansion() {
     if ((rowCount % ARRAY_SIZE) == 0) {
-      expandValues();
-      timestamps.add((long[]) getPrimitiveArraysByType(TSDataType.INT64));
+      int arrayIndex = rowCount / ARRAY_SIZE;
+      if (timestamps.size() <= arrayIndex) {
+        expandValues();
+        timestamps.add((long[]) getPrimitiveArraysByType(TSDataType.INT64));
+      }
+    }
+  }
+
+  /**
+   * Ensures the timestamp, sort-index and null-bitmap lists have a block for every target block.
+   * Batch tablet writers call this before their per-row loops so the arrays are allocated in one
+   * PAM batch instead of one synchronized allocation per block.
+   */
+  protected void ensureTimestampBlocks(int targetBlocks) {
+    if (timestamps.size() < targetBlocks) {
+      Object[] arrays =
+          PrimitiveArrayManager.allocateBatch(TSDataType.INT64, targetBlocks - timestamps.size());
+      for (Object array : arrays) {
+        timestamps.add((long[]) array);
+      }
+    }
+    if (indices != null && indices.size() < targetBlocks) {
+      Object[] arrays =
+          PrimitiveArrayManager.allocateBatch(TSDataType.INT32, targetBlocks - indices.size());
+      for (Object array : arrays) {
+        indices.add((int[]) array);
+      }
+    }
+    if (bitMap != null) {
+      while (bitMap.size() < targetBlocks) {
+        bitMap.add(null);
+      }
     }
   }
 
@@ -696,13 +726,13 @@ public abstract class TVList implements WALEntryValue {
   }
 
   void updateMinMaxTimeAndSorted(long[] time, int start, int end) {
+    if (start >= end) {
+      return;
+    }
     // The next device in the same Tablet can restart its timestamps at a lower value.
-    long inPutMinTime = Long.MAX_VALUE;
     boolean inputSorted = true;
     int inputSeqRowCount = 0;
     for (int i = start; i < end; i++) {
-      inPutMinTime = Math.min(inPutMinTime, time[i]);
-      maxTime = Math.max(maxTime, time[i]);
       if (inputSorted) {
         if (i + 1 < end && time[i] > time[i + 1]) {
           inputSorted = false;
@@ -711,7 +741,26 @@ public abstract class TVList implements WALEntryValue {
         }
       }
     }
+    long inPutMinTime;
+    long inputMaxTime;
+    if (inputSorted) {
+      inPutMinTime = time[start];
+      inputMaxTime = time[end - 1];
+    } else {
+      inPutMinTime = time[start];
+      inputMaxTime = time[start];
+      for (int i = start + 1; i < end; i++) {
+        long value = time[i];
+        if (value < inPutMinTime) {
+          inPutMinTime = value;
+        }
+        if (value > inputMaxTime) {
+          inputMaxTime = value;
+        }
+      }
+    }
     minTime = Math.min(minTime, inPutMinTime);
+    maxTime = Math.max(maxTime, inputMaxTime);
     if (sorted && (rowCount == 0 || time[start] >= getTime(rowCount - 1))) {
       seqRowCount += inputSeqRowCount;
     }

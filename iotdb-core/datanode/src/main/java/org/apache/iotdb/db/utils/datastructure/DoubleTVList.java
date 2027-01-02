@@ -21,6 +21,7 @@ package org.apache.iotdb.db.utils.datastructure;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.IWALByteBufferView;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALWriteUtils;
 import org.apache.iotdb.db.storageengine.rescon.memory.PrimitiveArrayManager;
+import org.apache.iotdb.db.utils.BitMapUtils;
 import org.apache.iotdb.db.utils.MathUtils;
 
 import org.apache.tsfile.enums.TSDataType;
@@ -143,6 +144,24 @@ public abstract class DoubleTVList extends TVList {
     }
   }
 
+  private void preallocateBlocks(BitMap bitMap, boolean hasNull, int start, int end) {
+    int rows = end - start;
+    int kept = hasNull ? rows - BitMapUtils.countMarked(bitMap, start, rows) : rows;
+    int targetBlocks = PrimitiveArrayManager.getArrayRowCount(rowCount + kept);
+    ensureTimestampBlocks(targetBlocks);
+    ensureValueBlocks(targetBlocks);
+  }
+
+  private void ensureValueBlocks(int targetBlocks) {
+    int missing = targetBlocks - values.size();
+    if (missing > 0) {
+      Object[] arrays = PrimitiveArrayManager.allocateBatch(TSDataType.DOUBLE, missing);
+      for (Object array : arrays) {
+        values.add((double[]) array);
+      }
+    }
+  }
+
   @Override
   public TimeValuePair getTimeValuePair(int index) {
     return new TimeValuePair(
@@ -184,38 +203,23 @@ public abstract class DoubleTVList extends TVList {
   @Override
   public synchronized void putDoubles(
       long[] time, double[] value, BitMap bitMap, int start, int end) {
+    boolean hasNull = bitMap != null && !bitMap.isAllUnmarked();
+    preallocateBlocks(bitMap, hasNull, start, end);
     checkExpansion();
+    if (hasNull) {
+      putDoublesWithNullBitmap(time, value, bitMap, start, end);
+      return;
+    }
+    updateMinMaxTimeAndSorted(time, start, end);
 
     int idx = start;
-    // constraint: time.length + timeIdxOffset == value.length
-    int timeIdxOffset = 0;
-    if (bitMap != null && !bitMap.isAllUnmarked()) {
-      // time array is a reference, should clone necessary time array
-      long[] clonedTime = new long[end - start];
-      System.arraycopy(time, start, clonedTime, 0, end - start);
-      time = clonedTime;
-      timeIdxOffset = start;
-      // value array is a reference, should clone necessary value array
-      double[] clonedValue = new double[value.length];
-      System.arraycopy(value, 0, clonedValue, 0, value.length);
-      value = clonedValue;
-      // drop null at the end of value array
-      int nullCnt =
-          dropNullValThenUpdateMinMaxTimeAndSorted(time, value, bitMap, start, end, timeIdxOffset);
-      end -= nullCnt;
-    } else {
-      updateMinMaxTimeAndSorted(time, start, end);
-    }
-
     while (idx < end) {
       int inputRemaining = end - idx;
       int arrayIdx = rowCount / ARRAY_SIZE;
       int elementIdx = rowCount % ARRAY_SIZE;
       int internalRemaining = ARRAY_SIZE - elementIdx;
       if (internalRemaining >= inputRemaining) {
-        // the remaining inputs can fit the last array, copy all remaining inputs into last array
-        System.arraycopy(
-            time, idx - timeIdxOffset, timestamps.get(arrayIdx), elementIdx, inputRemaining);
+        System.arraycopy(time, idx, timestamps.get(arrayIdx), elementIdx, inputRemaining);
         System.arraycopy(value, idx, values.get(arrayIdx), elementIdx, inputRemaining);
         if (indices != null) {
           int[] indexes = IntStream.range(rowCount, rowCount + inputRemaining).toArray();
@@ -224,10 +228,7 @@ public abstract class DoubleTVList extends TVList {
         rowCount += inputRemaining;
         break;
       } else {
-        // the remaining inputs cannot fit the last array, fill the last array and create a new
-        // one and enter the next loop
-        System.arraycopy(
-            time, idx - timeIdxOffset, timestamps.get(arrayIdx), elementIdx, internalRemaining);
+        System.arraycopy(time, idx, timestamps.get(arrayIdx), elementIdx, internalRemaining);
         System.arraycopy(value, idx, values.get(arrayIdx), elementIdx, internalRemaining);
         if (indices != null) {
           int[] indexes = IntStream.range(rowCount, rowCount + internalRemaining).toArray();
@@ -235,51 +236,94 @@ public abstract class DoubleTVList extends TVList {
         }
         idx += internalRemaining;
         rowCount += internalRemaining;
-        checkExpansion();
       }
     }
   }
 
-  // move null values to the end of time array and value array, then return number of null values
-  int dropNullValThenUpdateMinMaxTimeAndSorted(
-      long[] time, double[] values, BitMap bitMap, int start, int end, int tIdxOffset) {
+  /**
+   * Appends the non-null cells of the input range directly into the destination arrays. The rows
+   * marked in the bitmap are skipped without cloning and compacting the input arrays first.
+   */
+  private void putDoublesWithNullBitmap(
+      long[] time, double[] value, BitMap bitMap, int start, int end) {
+    int oldRowCount = rowCount;
+    int localRowCount = rowCount;
+    long localMaxTime = maxTime;
+    long lastOldTime = oldRowCount == 0 ? 0 : getTime(oldRowCount - 1);
     long inPutMinTime = Long.MAX_VALUE;
     boolean inputSorted = true;
-
-    int nullCnt = 0;
     int inputSeqRowCount = 0;
+    int nullCnt = 0;
+    long firstKeptTime = 0;
+    long prevKeptTime = 0;
+    boolean hasKept = false;
+    byte[] marked = bitMap.getByteArray();
+    int arrayIdx = localRowCount / ARRAY_SIZE;
+    int elementIdx = localRowCount % ARRAY_SIZE;
+    long[] timeBlock = timestamps.get(arrayIdx);
+    double[] valueBlock = values.get(arrayIdx);
+    int[] indexBlock = indices == null ? null : indices.get(arrayIdx);
     for (int vIdx = start; vIdx < end; vIdx++) {
-      if (bitMap.isMarked(vIdx)) {
+      if ((marked[vIdx >>> 3] & (1 << (vIdx & 7))) != 0) {
         nullCnt++;
         continue;
       }
-      // move value ahead to replace null
-      int tIdx = vIdx - tIdxOffset;
-      if (nullCnt != 0) {
-        time[tIdx - nullCnt] = time[tIdx];
-        values[vIdx - nullCnt] = values[vIdx];
+      if (elementIdx == ARRAY_SIZE) {
+        arrayIdx++;
+        elementIdx = 0;
+        timeBlock = timestamps.get(arrayIdx);
+        valueBlock = values.get(arrayIdx);
+        indexBlock = indices == null ? null : indices.get(arrayIdx);
       }
-      // update maxTime and sorted
-      tIdx = tIdx - nullCnt;
-      inPutMinTime = Math.min(inPutMinTime, time[tIdx]);
-      maxTime = Math.max(maxTime, time[tIdx]);
+      long timeValue = time[vIdx];
+      timeBlock[elementIdx] = timeValue;
+      valueBlock[elementIdx] = value[vIdx];
+      if (indexBlock != null) {
+        indexBlock[elementIdx] = localRowCount;
+      }
+      elementIdx++;
+      localRowCount++;
       if (inputSorted) {
-        if (tIdx > 0 && time[tIdx - 1] > time[tIdx]) {
+        if (hasKept && prevKeptTime > timeValue) {
           inputSorted = false;
         } else {
           inputSeqRowCount++;
         }
       }
+      if (!hasKept) {
+        firstKeptTime = timeValue;
+        hasKept = true;
+      }
+      prevKeptTime = timeValue;
     }
+    if (inputSorted) {
+      if (hasKept) {
+        inPutMinTime = firstKeptTime;
+        if (prevKeptTime > localMaxTime) {
+          localMaxTime = prevKeptTime;
+        }
+      }
+    } else {
+      for (int vIdx = start; vIdx < end; vIdx++) {
+        if ((marked[vIdx >>> 3] & (1 << (vIdx & 7))) != 0) {
+          continue;
+        }
+        long timeValue = time[vIdx];
+        if (timeValue < inPutMinTime) {
+          inPutMinTime = timeValue;
+        }
+        if (timeValue > localMaxTime) {
+          localMaxTime = timeValue;
+        }
+      }
+    }
+    rowCount = localRowCount;
+    maxTime = localMaxTime;
     minTime = Math.min(minTime, inPutMinTime);
-
-    if (sorted
-        && (rowCount == 0
-            || (end - start > nullCnt) && time[start - tIdxOffset] >= getTime(rowCount - 1))) {
+    if (sorted && (oldRowCount == 0 || (end - start > nullCnt) && firstKeptTime >= lastOldTime)) {
       seqRowCount += inputSeqRowCount;
     }
-    sorted = sorted && inputSorted && (rowCount == 0 || inPutMinTime >= getTime(rowCount - 1));
-    return nullCnt;
+    sorted = sorted && inputSorted && (oldRowCount == 0 || inPutMinTime >= lastOldTime);
   }
 
   @Override

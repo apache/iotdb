@@ -516,6 +516,10 @@ public abstract class AbstractMemTable implements IMemTable {
     }
     IWritableMemChunkGroup memChunkGroup =
         createMemChunkGroupIfNotExistAndGet(insertTabletNode.getDeviceID(), schemaList);
+    long[] decodedBinarySizes =
+        start == 0 && end == insertTabletNode.getRowCount()
+            ? insertTabletNode.getBinaryColumnSizes()
+            : null;
     memChunkGroup.writeTablet(
         insertTabletNode.getTimes(),
         writableColumns,
@@ -524,7 +528,8 @@ public abstract class AbstractMemTable implements IMemTable {
         start,
         end,
         null,
-        writeResult);
+        writeResult,
+        decodedBinarySizes);
   }
 
   private void writeAlignedTabletInternal(

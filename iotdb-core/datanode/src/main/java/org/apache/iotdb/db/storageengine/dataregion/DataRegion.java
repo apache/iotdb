@@ -1490,30 +1490,32 @@ public class DataRegion implements IDataRegionForQuery {
     // init flush time map
     initFlushTimeMap(beforeTimePartition);
 
+    // A tablet has one device and usually one time partition, so the last flush time changes only
+    // when the partition changes. Fetching it per row otherwise performs a map lookup for every
+    // row until the batch is known to be sequence data.
+    final IDeviceID deviceId = insertTabletNode.getDeviceID(loc);
+    long lastFlushTime = getLastFlushTime(beforeTimePartition, deviceId);
+
     // if is sequence
     boolean isSequence = false;
     while (loc < endOffset) {
       long time = insertTabletNode.getTimes()[loc];
       final long timePartitionId = TimePartitionUtils.getTimePartitionId(time);
 
-      long lastFlushTime;
       // judge if we should insert sequence
       if (timePartitionId != beforeTimePartition) {
         initFlushTimeMap(timePartitionId);
-        lastFlushTime = getLastFlushTime(timePartitionId, insertTabletNode.getDeviceID(loc));
+        lastFlushTime = getLastFlushTime(timePartitionId, deviceId);
         updateSplitInfo(splitInfo, beforeTimePartition, isSequence, new int[] {before, loc});
         before = loc;
         beforeTimePartition = timePartitionId;
         isSequence = time > lastFlushTime;
-      } else if (!isSequence) {
-        lastFlushTime = getLastFlushTime(timePartitionId, insertTabletNode.getDeviceID(loc));
-        if (time > lastFlushTime) {
-          // the same partition and switch to sequence data
-          // insert previous range into unsequence
-          updateSplitInfo(splitInfo, beforeTimePartition, false, new int[] {before, loc});
-          before = loc;
-          isSequence = true;
-        }
+      } else if (!isSequence && time > lastFlushTime) {
+        // the same partition and switch to sequence data
+        // insert previous range into unsequence
+        updateSplitInfo(splitInfo, beforeTimePartition, false, new int[] {before, loc});
+        before = loc;
+        isSequence = true;
       }
       // else: the same partition and isSequence not changed, just move the cursor forward
       loc++;
@@ -1655,9 +1657,7 @@ public class DataRegion implements IDataRegionForQuery {
       if (delayAnalyzer != null) {
         long arrivalTime = System.currentTimeMillis();
         long[] times = insertTabletNode.getTimes();
-        for (long generationTime : times) {
-          delayAnalyzer.update(generationTime, arrivalTime);
-        }
+        delayAnalyzer.update(times, 0, times.length, arrivalTime);
       }
       TSStatus[] results = new TSStatus[insertTabletNode.getRowCount()];
       Arrays.fill(results, RpcUtils.SUCCESS_STATUS);
@@ -5698,10 +5698,8 @@ public class DataRegion implements IDataRegionForQuery {
         InsertTabletNode insertTabletNode = insertMultiTabletsNode.getInsertTabletNodeList().get(i);
         long[] times = insertTabletNode.getTimes();
         if (delayAnalyzer != null) {
-          for (long generationTime : times) {
-            long arrivalTime = System.currentTimeMillis();
-            delayAnalyzer.update(generationTime, arrivalTime);
-          }
+          long arrivalTime = System.currentTimeMillis();
+          delayAnalyzer.update(times, 0, times.length, arrivalTime);
         }
         TSStatus[] results = new TSStatus[insertTabletNode.getRowCount()];
         Arrays.fill(results, RpcUtils.SUCCESS_STATUS);
