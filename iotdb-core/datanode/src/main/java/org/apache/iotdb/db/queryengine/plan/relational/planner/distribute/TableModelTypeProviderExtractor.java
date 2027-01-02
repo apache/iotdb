@@ -30,14 +30,18 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.GapFill
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.GroupNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.JoinNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LimitNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.Measure;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.MergeSortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OffsetNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.PatternRecognitionNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.StreamSortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.ExpressionAndValuePointers;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.plan.analyze.TypeProvider;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.SimplePlanVisitor;
@@ -54,6 +58,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.TypeFactory;
+import org.apache.tsfile.read.common.type.VariantType;
 
 import java.util.HashMap;
 import java.util.List;
@@ -102,6 +107,21 @@ public class TableModelTypeProviderExtractor {
                   node.getClass().getSimpleName()));
         }
         beTypeProvider.putTableModelType(symbol, feTypeProvider.getTableModelType(symbol));
+        if (feTypeProvider.isVariantColumnSymbol(symbol)) {
+          beTypeProvider.putVariantColumnSymbol(symbol);
+        }
+      }
+    }
+
+    /** Puts the symbol type (the refined FE type when known) and copies its variant column mark. */
+    private void putSymbol(Symbol symbol, Type fallbackType) {
+      beTypeProvider.putTableModelType(
+          symbol,
+          feTypeProvider.isSymbolExist(symbol)
+              ? feTypeProvider.getTableModelType(symbol)
+              : fallbackType);
+      if (feTypeProvider.isVariantColumnSymbol(symbol)) {
+        beTypeProvider.putVariantColumnSymbol(symbol);
       }
     }
 
@@ -127,29 +147,39 @@ public class TableModelTypeProviderExtractor {
     @Override
     public Void visitAggregation(AggregationNode node, Void context) {
       node.getChild().accept(this, context);
-      node.getAggregations()
-          .forEach(
-              (k, v) -> beTypeProvider.putTableModelType(k, feTypeProvider.getTableModelType(k)));
+      node.getAggregations().keySet().forEach(k -> putSymbol(k, null));
+      // The input grouping keys are read raw (a variant column stays marked below the node); the
+      // materialized output grouping keys are new symbols without a variant column mark.
       node.getGroupingKeys()
           .forEach(
               k -> {
-                if ((!beTypeProvider.isSymbolExist(k))) {
-                  beTypeProvider.putTableModelType(k, feTypeProvider.getTableModelType(k));
+                if (!beTypeProvider.isSymbolExist(k)) {
+                  putSymbol(k, null);
                 }
               });
+      node.getOutputGroupingKeys().forEach(k -> putSymbol(k, null));
       return null;
     }
 
     @Override
     public Void visitAggregationTableScan(AggregationTableScanNode node, Void context) {
       addOutputSymbolsToTypeProvider(node);
-      node.getAssignments().forEach((k, v) -> beTypeProvider.putTableModelType(k, v.getType()));
+      node.getAssignments().forEach((k, v) -> putSymbol(k, v.getType()));
       return null;
     }
 
     @Override
     public Void visitTableScan(TableScanNode node, Void context) {
-      node.getAssignments().forEach((k, v) -> beTypeProvider.putTableModelType(k, v.getType()));
+      node.getAssignments()
+          .forEach(
+              (symbol, schema) -> {
+                // the scan outputs a VariantColumn for a VARIANT assignment, while the symbol type
+                // is the refined superType
+                putSymbol(symbol, schema.getType());
+                if (VariantType.VARIANT.equals(schema.getType())) {
+                  beTypeProvider.putVariantColumnSymbol(symbol);
+                }
+              });
       return null;
     }
 
@@ -189,6 +219,12 @@ public class TableModelTypeProviderExtractor {
         Symbol symbol = entry.getKey();
         if (!beTypeProvider.isSymbolExist(symbol)) {
           beTypeProvider.putTableModelType(symbol, feTypeProvider.getTableModelType(symbol));
+        }
+        if (feTypeProvider.isVariantColumnSymbol(symbol)
+            || (entry.getValue() instanceof SymbolReference reference
+                && beTypeProvider.isVariantColumnSymbol(Symbol.from(reference)))) {
+          // an alias of a variant column passes the variant column through
+          beTypeProvider.putVariantColumnSymbol(symbol);
         }
       }
       return null;
@@ -267,13 +303,31 @@ public class TableModelTypeProviderExtractor {
     }
 
     @Override
+    public Void visitPatternRecognition(PatternRecognitionNode node, Void context) {
+      visitPlan(node, context);
+      // pattern assignment symbols are internal to the node; register their refined types so the
+      // BE operator generator can resolve pointer and aggregate argument types
+      for (Measure measure : node.getMeasures().values()) {
+        putPatternAssignments(measure.getExpressionAndValuePointers());
+      }
+      node.getVariableDefinitions().values().forEach(this::putPatternAssignments);
+      return null;
+    }
+
+    private void putPatternAssignments(ExpressionAndValuePointers pointers) {
+      for (ExpressionAndValuePointers.Assignment assignment : pointers.getAssignments()) {
+        Symbol symbol = assignment.getSymbol();
+        if (feTypeProvider.isSymbolExist(symbol)) {
+          beTypeProvider.putTableModelType(symbol, feTypeProvider.getTableModelType(symbol));
+        }
+      }
+    }
+
+    @Override
     public Void visitTableExchange(ExchangeNode node, Void context) {
       node.getChildren().forEach(c -> c.accept(this, context));
       node.getOutputSymbols()
-          .forEach(
-              symbol ->
-                  beTypeProvider.putTableModelType(
-                      symbol, feTypeProvider.getTableModelType(symbol)));
+          .forEach(symbol -> putSymbol(symbol, feTypeProvider.getTableModelType(symbol)));
       return null;
     }
 

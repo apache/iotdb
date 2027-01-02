@@ -25,6 +25,7 @@ import org.apache.iotdb.calc.execution.operator.Operator;
 import org.apache.iotdb.calc.execution.operator.source.relational.aggregation.TableAggregator;
 import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.plan.planner.CommonOperatorUtils;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.calc.utils.datastructure.SortKey;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
@@ -200,7 +201,7 @@ public class StreamingAggregationOperator extends AbstractOperator {
       if (input.isNull(position)) {
         resultColumnsBuilder[i].appendNull();
       } else {
-        resultColumnsBuilder[i].write(input, position);
+        ColumnWriteUtils.writeValue(resultColumnsBuilder[i], input, position);
       }
     }
     int offset = groupByChannels.length;

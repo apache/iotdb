@@ -35,9 +35,11 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.AggregationT
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.AggregationTreeDeviceViewScanNode;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Pair;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -97,25 +99,65 @@ public class Util {
               Optional.empty()));
     }
 
+    List<Symbol> groupingKeys = node.getGroupingKeys();
+    Map<Symbol, Symbol> groupingKeysMapping = node.getGroupingKeysMapping();
+    AggregationNode.GroupingSetDescriptor partialGroupingSets = node.getGroupingSets();
+    AggregationNode.GroupingSetDescriptor finalGroupingSets = node.getGroupingSets();
+    Map<Symbol, Symbol> partialGroupingKeysMapping = groupingKeysMapping;
+    Map<Symbol, Symbol> finalGroupingKeysMapping = ImmutableMap.of();
+    List<Symbol> finalPreGroupedSymbols = node.getPreGroupedSymbols();
+    if (!groupingKeysMapping.isEmpty()) {
+      // A materialized VARIANT grouping key is materialized to a typed column by the partial
+      // aggregation; keep the raw input key below the partial aggregation, propagate a distinct
+      // typed intermediate symbol through the final aggregation and expose the materialized
+      // output key above it.
+      Map<Symbol, Symbol> partialMapping = new LinkedHashMap<>();
+      List<Symbol> finalGroupingKeys = new ArrayList<>(groupingKeys.size());
+      Map<Symbol, Symbol> finalMapping = new LinkedHashMap<>();
+      for (Symbol groupingKey : groupingKeys) {
+        Symbol outputKey = groupingKeysMapping.get(groupingKey);
+        if (outputKey == null) {
+          finalGroupingKeys.add(groupingKey);
+          continue;
+        }
+        Symbol intermediateKey =
+            symbolAllocator.newSymbol(
+                outputKey.getName(),
+                symbolAllocator.getTypes().getTableModelType(outputKey),
+                "partial");
+        partialMapping.put(groupingKey, intermediateKey);
+        finalGroupingKeys.add(intermediateKey);
+        finalMapping.put(intermediateKey, outputKey);
+      }
+      finalGroupingSets =
+          AggregationNode.groupingSets(
+              finalGroupingKeys, node.getGroupingSetCount(), node.getGlobalGroupingSets());
+      partialGroupingKeysMapping = partialMapping;
+      finalGroupingKeysMapping = finalMapping;
+      finalPreGroupedSymbols = ImmutableList.of();
+    }
+
     return new Pair<>(
         new AggregationNode(
             node.getPlanNodeId(),
             null,
             finalAggregation,
-            node.getGroupingSets(),
-            node.getPreGroupedSymbols(),
+            finalGroupingSets,
+            finalPreGroupedSymbols,
             FINAL,
             node.getHashSymbol(),
-            node.getGroupIdSymbol()),
+            node.getGroupIdSymbol(),
+            finalGroupingKeysMapping),
         new AggregationNode(
             queryId.genPlanNodeId(),
             null,
             intermediateAggregation,
-            node.getGroupingSets(),
+            partialGroupingSets,
             node.getPreGroupedSymbols(),
             node.getStep() == SINGLE ? PARTIAL : INTERMEDIATE,
             node.getHashSymbol(),
-            node.getGroupIdSymbol()));
+            node.getGroupIdSymbol(),
+            partialGroupingKeysMapping));
   }
 
   /**
@@ -179,6 +221,7 @@ public class Util {
                 node.getAssignments(),
                 ImmutableList.of(),
                 node.getTagAndAttributeIndexMap(),
+                node.getVariantColumnsIndexMap(),
                 node.getScanOrder(),
                 node.getTimePredicate().orElse(null),
                 node.getPushDownPredicate(),

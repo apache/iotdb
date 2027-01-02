@@ -37,12 +37,14 @@ import static org.apache.tsfile.utils.ReadWriteIOUtils.write;
  * {@link AlignedDeviceEntry} that also carries the actual VARIANT column types of the device.
  *
  * <p>{@code variantColumnTypes} aligns with the {@code variantColumns} passed to {@code
- * Metadata.indexScan} by position. Each element is the device-level actual type of that VARIANT
- * column: the uniform scalar type tag when every value in the device has that type, the VARIANT tag
- * when the device mixes types, or {@link TSDataType#UNKNOWN} when it cannot be resolved.
+ * Metadata.indexScan} by position; a scan resolves the position of a column through the scan node's
+ * {@code variantColumnsIndexMap} (just like tag and attribute columns use {@code
+ * tagAndAttributeIndexMap}). Each element is the device-level actual type of that VARIANT column:
+ * the uniform scalar type tag when every value in the device has that type, the VARIANT tag when
+ * the device mixes types, or {@link TSDataType#UNKNOWN} when it cannot be resolved.
  *
  * <p>Wire format (ordinal stays right after the attributes so generic deserialization can dispatch
- * on it): {@code [deviceID][attrs][VARIANT_ALIGNED ordinal][variantCount][type tags]}.
+ * on it): {@code [deviceID][attrs][VARIANT_ALIGNED ordinal][variantCount][type tag]...}.
  */
 public final class VariantAlignedDeviceEntry extends AlignedDeviceEntry {
 
@@ -86,8 +88,8 @@ public final class VariantAlignedDeviceEntry extends AlignedDeviceEntry {
     }
     write(DeviceEntryType.VARIANT_ALIGNED.ordinal(), byteBuffer);
     write(variantColumnTypes.length, byteBuffer);
-    for (final TSDataType type : variantColumnTypes) {
-      write(type.getType(), byteBuffer);
+    for (final TSDataType variantColumnType : variantColumnTypes) {
+      write(variantColumnType.getType(), byteBuffer);
     }
   }
 
@@ -100,14 +102,14 @@ public final class VariantAlignedDeviceEntry extends AlignedDeviceEntry {
     }
     write(DeviceEntryType.VARIANT_ALIGNED.ordinal(), stream);
     write(variantColumnTypes.length, stream);
-    for (final TSDataType type : variantColumnTypes) {
-      write(type.getType(), stream);
+    for (final TSDataType variantColumnType : variantColumnTypes) {
+      write(variantColumnType.getType(), stream);
     }
   }
 
   static VariantAlignedDeviceEntry deserialize(
       final IDeviceID deviceID, final Binary[] attributeColumnValues, final ByteBuffer byteBuffer) {
-    int count = readInt(byteBuffer);
+    final int count = readInt(byteBuffer);
     final TSDataType[] variantColumnTypes = new TSDataType[count];
     for (int i = 0; i < count; i++) {
       variantColumnTypes[i] = TSDataType.deserialize(readByte(byteBuffer));

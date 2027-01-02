@@ -91,6 +91,9 @@ public abstract class TernaryColumnTransformer extends ColumnTransformer {
       int positionCount,
       boolean[] selection);
 
+  @Override
+  protected void checkType() {}
+
   public ColumnTransformer getFirstColumnTransformer() {
     return firstColumnTransformer;
   }

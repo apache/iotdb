@@ -97,6 +97,7 @@ import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.StringType.STRING;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
 import static org.apache.tsfile.read.common.type.UnknownType.UNKNOWN;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 public class TableMetadataImpl implements Metadata {
 
@@ -155,6 +156,22 @@ public class TableMetadataImpl implements Metadata {
   @Override
   public Type getOperatorReturnType(OperatorType operatorType, List<? extends Type> argumentTypes)
       throws OperatorNotFoundException {
+
+    // VARIANT participates without validation at analyze time: comparison yields BOOLEAN, any
+    // other operator yields a VARIANT placeholder that VariantTypeRefiner re-infers from the
+    // column superType; the family check happens in the VariantTypeRefiner.
+    if (argumentTypes.contains(VARIANT)) {
+      return switch (operatorType) {
+        case EQUAL,
+            LESS_THAN,
+            LESS_THAN_OR_EQUAL,
+            IS_DISTINCT_FROM,
+            COMPARISON_UNORDERED_LAST,
+            COMPARISON_UNORDERED_FIRST ->
+            BOOLEAN;
+        default -> VARIANT;
+      };
+    }
 
     switch (operatorType) {
       case ADD:
@@ -234,6 +251,67 @@ public class TableMetadataImpl implements Metadata {
   }
 
   public static Type getFunctionType(String functionName, List<? extends Type> argumentTypes) {
+
+    // VARIANT participates without type-family validation at analyze time. Functions with a
+    // statically known output type keep it (e.g. count is always INT64); the rest yields a VARIANT
+    // placeholder that VariantTypeRefiner re-infers from the column superType; the argument family
+    // is validated in the VariantTypeRefiner. Arity and VARIANT-independent argument checks still
+    // run here.
+    if (argumentTypes.contains(VARIANT)) {
+      validateVariantCallArguments(functionName, argumentTypes);
+      switch (functionName.toLowerCase(Locale.ENGLISH)) {
+        case SqlConstant.COUNT:
+        case SqlConstant.COUNT_ALL:
+        case SqlConstant.COUNT_IF:
+        case SqlConstant.APPROX_COUNT_DISTINCT:
+          return INT64;
+        case SqlConstant.AVG:
+        case SqlConstant.SUM:
+        case SqlConstant.STDDEV:
+        case SqlConstant.STDDEV_POP:
+        case SqlConstant.STDDEV_SAMP:
+        case SqlConstant.VARIANCE:
+        case SqlConstant.VAR_POP:
+        case SqlConstant.VAR_SAMP:
+        case SqlConstant.CORR:
+        case SqlConstant.COVAR_POP:
+        case SqlConstant.COVAR_SAMP:
+        case SqlConstant.REGR_SLOPE:
+        case SqlConstant.REGR_INTERCEPT:
+        case SqlConstant.SKEWNESS:
+        case SqlConstant.KURTOSIS:
+        case SqlConstant.RATE:
+        case SqlConstant.INCREASE:
+        case SqlConstant.IRATE:
+        case SqlConstant.DELTA:
+        case SqlConstant.INTEGRAL:
+          return DOUBLE;
+        case SqlConstant.APPROX_MOST_FREQUENT:
+          return STRING;
+        case SqlConstant.FIRST_AGGREGATION:
+        case SqlConstant.LAST_AGGREGATION:
+        case SqlConstant.FIRST_BY_AGGREGATION:
+        case SqlConstant.LAST_BY_AGGREGATION:
+        case SqlConstant.EXTREME:
+        case SqlConstant.MODE:
+        case SqlConstant.MAX:
+        case SqlConstant.MIN:
+        case SqlConstant.MAX_BY:
+        case SqlConstant.MIN_BY:
+        case SqlConstant.APPROX_PERCENTILE:
+        case SqlConstant.PERCENTILE:
+        case SqlConstant.TABLE_FIRST_VALUE:
+        case SqlConstant.TABLE_LAST_VALUE:
+        case SqlConstant.NTH_VALUE:
+        case SqlConstant.LEAD:
+        case SqlConstant.LAG:
+          // the result is a value of argument 0: keep its known type; a VARIANT argument stays
+          // the placeholder that the FE VariantTypeRefiner re-infers
+          return argumentTypes.get(0);
+        default:
+          return VARIANT;
+      }
+    }
 
     // builtin scalar function
     if (TableBuiltinScalarFunction.DIFF.getFunctionName().equalsIgnoreCase(functionName)) {
@@ -1667,6 +1745,266 @@ public class TableMetadataImpl implements Metadata {
     for (int i = 1; i < argumentTypes.size(); i++) {
       Type argumentType = argumentTypes.get(i);
       if (!INT64.equals(argumentType) && !TIMESTAMP.equals(argumentType)) {
+        throw new SemanticException(
+            String.format(
+                DataNodeQueryMessages
+                    .EXCEPTION_THE_TIME_ARGUMENTS_OF_AGGREGATE_FUNCTION_ARG_SHOULD_BE_TIMESTAMP_OR_INT64_TYPE_9C736DE3,
+                functionName));
+      }
+    }
+  }
+
+  /**
+   * Arity and VARIANT-independent argument checks for a call that carries a VARIANT argument at
+   * analyze time. Only the checks that need the unresolved VARIANT type are deferred to the
+   * VariantTypeRefiner; argument count and non-VARIANT arguments are validated here like any other
+   * call.
+   */
+  private static void validateVariantCallArguments(
+      String functionName, List<? extends Type> argumentTypes) {
+    String name = functionName.toLowerCase(Locale.ENGLISH);
+    int size = argumentTypes.size();
+    switch (name) {
+      case SqlConstant.AVG:
+      case SqlConstant.SUM:
+      case SqlConstant.EXTREME:
+      case SqlConstant.STDDEV:
+      case SqlConstant.STDDEV_POP:
+      case SqlConstant.STDDEV_SAMP:
+      case SqlConstant.VARIANCE:
+      case SqlConstant.VAR_POP:
+      case SqlConstant.VAR_SAMP:
+      case SqlConstant.SKEWNESS:
+      case SqlConstant.KURTOSIS:
+      case SqlConstant.MIN:
+      case SqlConstant.MAX:
+      case SqlConstant.MODE:
+        if (size != 1) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages.AGGREGATE_FUNCTIONS_S_SHOULD_ONLY_HAVE_ONE_ARGUMENT,
+                  functionName));
+        }
+        break;
+      case SqlConstant.COUNT_IF:
+        if (size != 1) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .AGGREGATE_FUNCTIONS_S_SHOULD_ONLY_HAVE_ONE_BOOLEAN_EXPRESSION_AS_ARGUMENT,
+                  functionName));
+        }
+        break;
+      case SqlConstant.CORR:
+      case SqlConstant.COVAR_POP:
+      case SqlConstant.COVAR_SAMP:
+      case SqlConstant.REGR_SLOPE:
+      case SqlConstant.REGR_INTERCEPT:
+        if (size != 2) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .ERROR_SIZE_OF_INPUT_EXPRESSIONS_EXPRESSION_S_ACTUAL_SIZE_S_EXPECTED_SIZE_2,
+                  functionName.toUpperCase(),
+                  size));
+        }
+        break;
+      case SqlConstant.FIRST_AGGREGATION:
+      case SqlConstant.LAST_AGGREGATION:
+        if (size != 2) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages.AGGREGATE_FUNCTIONS_S_SHOULD_ONLY_HAVE_ONE_OR_TWO_ARGUMENTS,
+                  functionName));
+        }
+        if (!CommonMetadataUtils.isVariantType(argumentTypes.get(1))
+            && !CommonMetadataUtils.isTimestampType(argumentTypes.get(1))) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .SECOND_ARGUMENT_OF_AGGREGATE_FUNCTIONS_S_SHOULD_BE_ORDERABLE,
+                  functionName));
+        }
+        break;
+      case SqlConstant.FIRST_BY_AGGREGATION:
+      case SqlConstant.LAST_BY_AGGREGATION:
+        if (size != 3) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .AGGREGATE_FUNCTIONS_S_SHOULD_ONLY_HAVE_TWO_OR_THREE_ARGUMENTS,
+                  functionName));
+        }
+        break;
+      case SqlConstant.MAX_BY:
+      case SqlConstant.MIN_BY:
+        if (size != 2) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages.AGGREGATE_FUNCTIONS_S_SHOULD_ONLY_HAVE_TWO_ARGUMENTS,
+                  functionName));
+        }
+        if (!CommonMetadataUtils.isVariantType(argumentTypes.get(1))
+            && !argumentTypes.get(1).isOrderable()) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .SECOND_ARGUMENT_OF_AGGREGATE_FUNCTIONS_S_SHOULD_BE_ORDERABLE,
+                  functionName));
+        }
+        break;
+      case SqlConstant.APPROX_COUNT_DISTINCT:
+        if (size != 1 && size != 2) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages.AGGREGATE_FUNCTIONS_S_SHOULD_ONLY_HAVE_TWO_ARGUMENTS,
+                  functionName));
+        }
+        if (size == 2
+            && !CommonMetadataUtils.isVariantType(argumentTypes.get(1))
+            && !isSupportedMathNumericType(argumentTypes.get(1))) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .SECOND_ARGUMENT_OF_AGGREGATE_FUNCTIONS_S_SHOULD_BE_NUMBERIC_TYPE_AND_DO_NOT_USE,
+                  functionName));
+        }
+        break;
+      case SqlConstant.APPROX_MOST_FREQUENT:
+        if (size != 3) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages.AGGREGATION_FUNCTIONS_S_SHOULD_ONLY_HAVE_THREE_ARGUMENTS,
+                  functionName));
+        }
+        break;
+      case SqlConstant.APPROX_PERCENTILE:
+        if (size != 2 && size != 3) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .AGGREGATION_FUNCTIONS_S_SHOULD_ONLY_HAVE_TWO_OR_THREE_ARGUMENTS,
+                  functionName));
+        }
+        Type percentageType = argumentTypes.get(size - 1);
+        if (!CommonMetadataUtils.isVariantType(percentageType) && !isDecimalType(percentageType)) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .AGGREGATION_FUNCTIONS_S_SHOULD_HAVE_PERCENTAGE_AS_DECIMAL_TYPE,
+                  functionName));
+        }
+        if (size == 3) {
+          Type weightType = argumentTypes.get(1);
+          if (!CommonMetadataUtils.isVariantType(weightType)
+              && !INT32.equals(weightType)
+              && !CommonMetadataUtils.isUnknownType(weightType)) {
+            throw new SemanticException(
+                String.format(
+                    DataNodeQueryMessages.AGGREGATION_FUNCTIONS_S_DO_NOT_SUPPORT_WEIGHT_AS_S_TYPE,
+                    functionName,
+                    weightType.getDisplayName()));
+          }
+        }
+        break;
+      case SqlConstant.PERCENTILE:
+        if (size != 2) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .EXCEPTION_AGGREGATION_FUNCTIONS_ARG_SHOULD_ONLY_HAVE_TWO_ARGUMENTS_3D12DCFD,
+                  functionName));
+        }
+        if (!CommonMetadataUtils.isVariantType(argumentTypes.get(1))
+            && !isDecimalType(argumentTypes.get(1))) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .EXCEPTION_AGGREGATION_FUNCTIONS_ARG_SHOULD_HAVE_PERCENTAGE_AS_DECIMAL_TYPE_57033ADF,
+                  functionName));
+        }
+        break;
+      case SqlConstant.IRATE:
+        validateVariantRateArguments(
+            functionName,
+            argumentTypes,
+            2,
+            DataNodeQueryMessages
+                .EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_2_ARGUMENTS_VALUE_TIME_E2F55C08);
+        break;
+      case SqlConstant.RATE:
+      case SqlConstant.INCREASE:
+      case SqlConstant.DELTA:
+        validateVariantRateArguments(
+            functionName,
+            argumentTypes,
+            4,
+            DataNodeQueryMessages
+                .EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_4_ARGUMENTS_VALUE_TIME_WINDOW_START_WINDOW_END_FBEC794B);
+        break;
+      case SqlConstant.NTILE:
+      case SqlConstant.TABLE_FIRST_VALUE:
+      case SqlConstant.TABLE_LAST_VALUE:
+        if (size != 1) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages.WINDOW_FUNCTION_S_SHOULD_ONLY_HAVE_ONE_ARGUMENT,
+                  functionName));
+        }
+        break;
+      case SqlConstant.NTH_VALUE:
+        if (size != 2
+            || (!CommonMetadataUtils.isVariantType(argumentTypes.get(1))
+                && !CommonMetadataUtils.isIntegerNumber(argumentTypes.get(1)))) {
+          throw new SemanticException(
+              DataNodeQueryMessages
+                  .WINDOW_FUNCTION_NTH_VALUE_SHOULD_ONLY_HAVE_TWO_ARGUMENT_AND_SECOND_ARGUMENT_MUST_BE);
+        }
+        break;
+      case SqlConstant.LEAD:
+      case SqlConstant.LAG:
+        if (size == 0 || size > 3) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages.WINDOW_FUNCTION_S_SHOULD_ONLY_HAVE_ONE_TO_THREE_ARGUMENT,
+                  functionName));
+        }
+        if (size >= 2
+            && !CommonMetadataUtils.isVariantType(argumentTypes.get(1))
+            && !CommonMetadataUtils.isIntegerNumber(argumentTypes.get(1))) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages.WINDOW_FUNCTION_S_S_SECOND_ARGUMENT_MUST_BE_INTEGER_TYPE,
+                  functionName));
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  private static void validateVariantRateArguments(
+      String functionName,
+      List<? extends Type> argumentTypes,
+      int expectedArgumentCount,
+      String argumentCountError) {
+    if (argumentTypes.size() != expectedArgumentCount) {
+      throw new SemanticException(String.format(argumentCountError, functionName));
+    }
+    Type firstArgument = argumentTypes.get(0);
+    if (!CommonMetadataUtils.isVariantType(firstArgument)
+        && !isSupportedMathNumericType(firstArgument)) {
+      throw new SemanticException(
+          String.format(
+              DataNodeQueryMessages
+                  .EXCEPTION_AGGREGATE_FUNCTION_ARG_ONLY_SUPPORTS_INT32_INT64_FLOAT_AND_DOUBLE_AS_THE_FIRST_ARGUMENT_8D201434,
+              functionName));
+    }
+    for (int i = 1; i < argumentTypes.size(); i++) {
+      Type argumentType = argumentTypes.get(i);
+      if (!CommonMetadataUtils.isVariantType(argumentType)
+          && !INT64.equals(argumentType)
+          && !TIMESTAMP.equals(argumentType)) {
         throw new SemanticException(
             String.format(
                 DataNodeQueryMessages

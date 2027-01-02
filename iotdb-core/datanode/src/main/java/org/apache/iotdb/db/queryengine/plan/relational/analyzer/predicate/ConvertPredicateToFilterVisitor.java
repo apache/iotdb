@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.analyzer.predicate;
 
+import org.apache.iotdb.commons.queryengine.plan.analyze.ITableTypeProvider;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BetweenPredicate;
@@ -586,11 +587,22 @@ public class ConvertPredicateToFilterVisitor
 
     private final Map<String, Integer> measuremrntsMap;
     private final Map<Symbol, ColumnSchema> schemaMap;
+    // the declared symbol types refined from the VARIANT column superType; when present the
+    // comparison type comes from here instead of the (VARIANT) column schema
+    @Nullable private final ITableTypeProvider typeProvider;
 
     public Context(
         Map<String, Integer> measurementColumnsIndexMap, Map<Symbol, ColumnSchema> schemaMap) {
+      this(measurementColumnsIndexMap, schemaMap, null);
+    }
+
+    public Context(
+        Map<String, Integer> measurementColumnsIndexMap,
+        Map<Symbol, ColumnSchema> schemaMap,
+        @Nullable ITableTypeProvider typeProvider) {
       this.measuremrntsMap = measurementColumnsIndexMap;
       this.schemaMap = schemaMap;
+      this.typeProvider = typeProvider;
     }
 
     public int getMeasurementIndex(String measurement) {
@@ -605,6 +617,9 @@ public class ConvertPredicateToFilterVisitor
     }
 
     public Type getType(Symbol symbol) {
+      if (typeProvider != null && typeProvider.isSymbolExist(symbol)) {
+        return typeProvider.getTableModelType(symbol);
+      }
       Type type = schemaMap.get(symbol).getType();
       if (type == null) {
         throw new IllegalArgumentException(

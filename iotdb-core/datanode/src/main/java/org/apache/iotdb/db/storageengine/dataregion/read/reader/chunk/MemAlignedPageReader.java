@@ -244,6 +244,11 @@ public class MemAlignedPageReader implements IPageReader {
     builder = new TsBlockBuilder(dataTypes);
   }
 
+  @Override
+  public void initTsBlockBuilder(List<TSDataType> dataTypes, List<TSDataType> actualTypes) {
+    builder = new TsBlockBuilder(dataTypes, actualTypes);
+  }
+
   private void getTsBlock() {
     if (tsBlock == null) {
       initializeTsBlockIndex();

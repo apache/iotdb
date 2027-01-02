@@ -57,6 +57,7 @@ public class PivotUnpivotTypeAndLimitTest {
   public void testOnlyWhitelistedTypeCombinations() {
     assertEquals(INT64, common(INT32, INT64));
     assertEquals(FLOAT, common(INT32, FLOAT));
+    assertEquals(DOUBLE, common(INT64, FLOAT));
     assertEquals(DOUBLE, common(INT64, DOUBLE));
     assertEquals(DOUBLE, common(FLOAT, DOUBLE));
     assertEquals(STRING, common(TEXT, STRING));

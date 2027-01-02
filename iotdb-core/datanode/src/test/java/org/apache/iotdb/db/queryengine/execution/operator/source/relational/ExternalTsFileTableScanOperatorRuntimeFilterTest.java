@@ -111,6 +111,7 @@ public class ExternalTsFileTableScanOperatorRuntimeFilterTest {
         seriesScanOptions,
         measurementColumnNames,
         measurementSchemas,
+        null,
         1000);
   }
 

@@ -24,36 +24,73 @@ import org.apache.iotdb.calc.transformation.dag.util.BitwiseUtils;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.read.common.type.TypeEnum;
 
 public class BitwiseLeftShift2ColumnTransformer extends AbstractBitwise2ColumnTransformer {
+
+  private final TypeEnum leftEnum;
 
   public BitwiseLeftShift2ColumnTransformer(
       Type returnType, ColumnTransformer leftTransformer, ColumnTransformer rightTransformer) {
     super(returnType, leftTransformer, rightTransformer);
+    this.leftEnum = leftTransformer.getType().getTypeEnum();
   }
 
   @Override
   protected void transform(
-      Column leftColumn, Column rightColumn, ColumnBuilder columnBuilder, int i) {
-    if (TSDataType.INT32.equals(leftColumn.getDataType())) {
-      int leftValue = leftColumn.getInt(i);
-      if (TSDataType.INT32.equals(rightColumn.getDataType())) {
-        int rightValue = rightColumn.getInt(i);
-        columnBuilder.writeInt(BitwiseUtils.bitwiseLeftShiftTransform(leftValue, rightValue));
-      } else if (TSDataType.INT64.equals(rightColumn.getDataType())) {
-        long rightValue = rightColumn.getLong(i);
-        columnBuilder.writeInt(BitwiseUtils.bitwiseLeftShiftTransform(leftValue, rightValue));
+      Column leftColumn, Column rightColumn, ColumnBuilder columnBuilder, boolean[] selection) {
+    if (leftEnum == TypeEnum.INT32) {
+      transformInt(leftColumn, rightColumn, columnBuilder, selection);
+    } else {
+      transformLong(leftColumn, rightColumn, columnBuilder, selection);
+    }
+  }
+
+  private void transformInt(
+      Column leftColumn, Column rightColumn, ColumnBuilder columnBuilder, boolean[] selection) {
+    if (selection == null) {
+      for (int i = 0, n = leftColumn.getPositionCount(); i < n; i++) {
+        if (!leftColumn.isNull(i) && !rightColumn.isNull(i)) {
+          columnBuilder.writeInt(
+              BitwiseUtils.bitwiseLeftShiftTransform(leftColumn.getInt(i), rightColumn.getLong(i)));
+        } else {
+          columnBuilder.appendNull();
+        }
       }
-    } else if (TSDataType.INT64.equals(leftColumn.getDataType())) {
-      long leftValue = leftColumn.getLong(i);
-      if (TSDataType.INT32.equals(rightColumn.getDataType())) {
-        int rightValue = rightColumn.getInt(i);
-        columnBuilder.writeLong(BitwiseUtils.bitwiseLeftShiftTransform(leftValue, rightValue));
-      } else if (TSDataType.INT64.equals(rightColumn.getDataType())) {
-        long rightValue = rightColumn.getLong(i);
-        columnBuilder.writeLong(BitwiseUtils.bitwiseLeftShiftTransform(leftValue, rightValue));
+    } else {
+      for (int i = 0, n = leftColumn.getPositionCount(); i < n; i++) {
+        if (selection[i] && !leftColumn.isNull(i) && !rightColumn.isNull(i)) {
+          columnBuilder.writeInt(
+              BitwiseUtils.bitwiseLeftShiftTransform(leftColumn.getInt(i), rightColumn.getLong(i)));
+        } else {
+          columnBuilder.appendNull();
+        }
+      }
+    }
+  }
+
+  private void transformLong(
+      Column leftColumn, Column rightColumn, ColumnBuilder columnBuilder, boolean[] selection) {
+    if (selection == null) {
+      for (int i = 0, n = leftColumn.getPositionCount(); i < n; i++) {
+        if (!leftColumn.isNull(i) && !rightColumn.isNull(i)) {
+          columnBuilder.writeLong(
+              BitwiseUtils.bitwiseLeftShiftTransform(
+                  leftColumn.getLong(i), rightColumn.getLong(i)));
+        } else {
+          columnBuilder.appendNull();
+        }
+      }
+    } else {
+      for (int i = 0, n = leftColumn.getPositionCount(); i < n; i++) {
+        if (selection[i] && !leftColumn.isNull(i) && !rightColumn.isNull(i)) {
+          columnBuilder.writeLong(
+              BitwiseUtils.bitwiseLeftShiftTransform(
+                  leftColumn.getLong(i), rightColumn.getLong(i)));
+        } else {
+          columnBuilder.appendNull();
+        }
       }
     }
   }

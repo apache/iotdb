@@ -35,8 +35,10 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.db.queryengine.plan.expression.leaf.TimestampOperand.TIMESTAMP_EXPRESSION_STRING;
@@ -91,6 +93,26 @@ public class TypeProvider implements ITableTypeProvider {
   // ----------------------used for relational model----------------------------
 
   private Map<Symbol, Type> tableModelTypes = new HashMap<>();
+
+  // Symbols whose physical column is a variant column (row-level types preserved): scan output
+  // symbols of VARIANT columns and aliases of them. Their declared type in {@link
+  // #tableModelTypes} may be the refined superType while the output column stays VARIANT.
+  //
+  // On the BE the declared type drives value reading (widening getters) and comparison / hashing
+  // keys, while the physical type drives output column building: a marked symbol gets
+  // TSDataType.VARIANT (TableOperatorGenerator.getOutputDataType), an unmarked one its declared
+  // type. A pass-through projection keeps the mark; a computed expression does not.
+  //
+  // e.g. v refined to INT64 (INT32 / INT64 values mixed), "SELECT v, v + 1 FROM t": the output
+  // column of v is VARIANT (the scanned VariantColumn passes through untouched, keeping each
+  // row's type tag), while v + 1 is an INT64 column computed through getLong.
+  // Lazily created: most providers (every tree-model query, every SymbolAllocator view) have none.
+  private Set<Symbol> variantColumnSymbols = Collections.emptySet();
+
+  // Leading int of the optional variant column mark extension in the wire format. A provider
+  // without marks writes no extension, so the reader peeks for this marker (a value that cannot be
+  // the start of the following plan node) before reading a count.
+  private static final int VARIANT_COLUMN_SYMBOLS_MARKER = 0x5641524E;
 
   public static TypeProvider viewOf(Map<Symbol, Type> types) {
     return new TypeProvider(types);
@@ -153,6 +175,28 @@ public class TypeProvider implements ITableTypeProvider {
     this.tableModelTypes = tableModelTypes;
   }
 
+  public void putVariantColumnSymbol(Symbol symbol) {
+    if (variantColumnSymbols.isEmpty()) {
+      variantColumnSymbols = new HashSet<>();
+    }
+    variantColumnSymbols.add(symbol);
+  }
+
+  /**
+   * Clears the variant column mark of a symbol whose column is no longer a physical variant column
+   * above the current operator (e.g. a GROUP BY key materialized to its refined superType).
+   */
+  public void removeVariantColumnSymbol(Symbol symbol) {
+    if (!variantColumnSymbols.isEmpty()) {
+      variantColumnSymbols.remove(symbol);
+    }
+  }
+
+  @Override
+  public boolean isVariantColumnSymbol(Symbol symbol) {
+    return variantColumnSymbols.contains(symbol);
+  }
+
   public void serialize(ByteBuffer byteBuffer) {
     ReadWriteIOUtils.write(treeModelTypeMap.size(), byteBuffer);
     for (Map.Entry<String, TSDataType> entry : treeModelTypeMap.entrySet()) {
@@ -176,6 +220,8 @@ public class TypeProvider implements ITableTypeProvider {
         TypeUtil.serialize(entry.getValue(), byteBuffer);
       }
     }
+
+    writeVariantColumnSymbols(byteBuffer);
   }
 
   public void serialize(DataOutputStream stream) throws IOException {
@@ -203,6 +249,30 @@ public class TypeProvider implements ITableTypeProvider {
         ReadWriteIOUtils.write(entry.getKey().getName(), stream);
         TypeUtil.serialize(entry.getValue(), stream);
       }
+    }
+
+    if (!variantColumnSymbols.isEmpty()) {
+      ReadWriteIOUtils.write(VARIANT_COLUMN_SYMBOLS_MARKER, stream);
+      ReadWriteIOUtils.write(variantColumnSymbols.size(), stream);
+      for (Symbol symbol : variantColumnSymbols) {
+        ReadWriteIOUtils.write(symbol.getName(), stream);
+      }
+    }
+  }
+
+  /**
+   * Writes the variant column mark extension only when it is non-empty: a provider without marks
+   * keeps the original layout so older readers stay compatible. The marker lets a reader tell
+   * whether a count follows, because the plan node serialization starts right after the provider.
+   */
+  private void writeVariantColumnSymbols(ByteBuffer byteBuffer) {
+    if (variantColumnSymbols.isEmpty()) {
+      return;
+    }
+    ReadWriteIOUtils.write(VARIANT_COLUMN_SYMBOLS_MARKER, byteBuffer);
+    ReadWriteIOUtils.write(variantColumnSymbols.size(), byteBuffer);
+    for (Symbol symbol : variantColumnSymbols) {
+      ReadWriteIOUtils.write(symbol.getName(), byteBuffer);
     }
   }
 
@@ -234,7 +304,20 @@ public class TypeProvider implements ITableTypeProvider {
       }
     }
 
-    return new TypeProvider(typeMap, templatedInfo, tableModelTypes);
+    TypeProvider typeProvider = new TypeProvider(typeMap, templatedInfo, tableModelTypes);
+    // the extension is present only when the marker follows; fragments serialized before the
+    // extension existed (or without any marked symbol) continue with the plan node bytes
+    int position = byteBuffer.position();
+    if (byteBuffer.remaining() >= Integer.BYTES
+        && byteBuffer.getInt(position) == VARIANT_COLUMN_SYMBOLS_MARKER) {
+      byteBuffer.position(position + Integer.BYTES);
+      int variantCount = ReadWriteIOUtils.readInt(byteBuffer);
+      while (variantCount > 0) {
+        typeProvider.putVariantColumnSymbol(new Symbol(ReadWriteIOUtils.readString(byteBuffer)));
+        variantCount--;
+      }
+    }
+    return typeProvider;
   }
 
   @Override

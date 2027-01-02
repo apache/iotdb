@@ -21,48 +21,28 @@ package org.apache.iotdb.calc.transformation.dag.column.unary.scalar;
 
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.unary.UnaryColumnTransformer;
+import org.apache.iotdb.calc.utils.TypeServices;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 
 public class SignColumnTransformer extends UnaryColumnTransformer {
+
+  private final TypeServices.UnaryNumericBatch batch;
+
   public SignColumnTransformer(Type returnType, ColumnTransformer childColumnTransformer) {
     super(returnType, childColumnTransformer);
+    this.batch = TypeServices.SIGN_VALUE_TRANSFORMER_SERVICE.call(getChildType());
   }
 
   @Override
   protected void doTransform(Column column, ColumnBuilder columnBuilder) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (!column.isNull(i)) {
-        transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
+    batch.transform(column, columnBuilder, null);
   }
 
   @Override
   protected void doTransform(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (selection[i] && !column.isNull(i)) {
-        transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
-  }
-
-  private void transform(Column column, ColumnBuilder columnBuilder, int i) {
-    if (TSDataType.DOUBLE.equals(column.getDataType())) {
-      columnBuilder.writeDouble(Math.signum(column.getDouble(i)));
-    } else if (TSDataType.FLOAT.equals(column.getDataType())) {
-      columnBuilder.writeFloat(Math.signum(column.getFloat(i)));
-    } else if (TSDataType.INT32.equals(column.getDataType())) {
-      columnBuilder.writeInt((int) Math.signum(column.getInt(i)));
-    } else if (TSDataType.INT64.equals(column.getDataType())) {
-      columnBuilder.writeLong((long) Math.signum(column.getLong(i)));
-    }
+    batch.transform(column, columnBuilder, selection);
   }
 }

@@ -38,6 +38,7 @@ import static org.apache.tsfile.read.common.type.ObjectType.OBJECT;
 import static org.apache.tsfile.read.common.type.StringType.STRING;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
 import static org.apache.tsfile.read.common.type.UnknownType.UNKNOWN;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 public class CompatibleResolver {
 
@@ -49,16 +50,20 @@ public class CompatibleResolver {
     addCondition(INT32, FLOAT, FLOAT);
     addCondition(INT32, DOUBLE, DOUBLE);
     addCondition(INT32, UNKNOWN, INT32);
+    // a VARIANT placeholder (column without a resolved superType yet) combines with another
+    // placeholder; the branches are checked after refinement
+    addCondition(VARIANT, VARIANT, VARIANT);
+    addCondition(VARIANT, UNKNOWN, VARIANT);
 
     addCondition(INT64, INT32, INT64);
     addCondition(INT64, INT64, INT64);
-    addCondition(INT64, FLOAT, FLOAT);
+    addCondition(INT64, FLOAT, DOUBLE);
     addCondition(INT64, DOUBLE, DOUBLE);
     addCondition(INT64, TIMESTAMP, TIMESTAMP);
     addCondition(INT64, UNKNOWN, INT64);
 
     addCondition(FLOAT, INT32, FLOAT);
-    addCondition(FLOAT, INT64, FLOAT);
+    addCondition(FLOAT, INT64, DOUBLE);
     addCondition(FLOAT, FLOAT, FLOAT);
     addCondition(FLOAT, DOUBLE, DOUBLE);
     addCondition(FLOAT, UNKNOWN, FLOAT);
@@ -105,6 +110,7 @@ public class CompatibleResolver {
     addCondition(UNKNOWN, BLOB, BLOB);
     addCondition(UNKNOWN, OBJECT, OBJECT);
     addCondition(UNKNOWN, UNKNOWN, UNKNOWN);
+    addCondition(UNKNOWN, VARIANT, VARIANT);
   }
 
   private static void addCondition(Type condition1, Type condition2, Type result) {

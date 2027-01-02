@@ -93,9 +93,10 @@ public class FFTTableFunction implements TableFunction {
               Type.TIMESTAMP,
               Type.DATE,
               Type.BLOB,
-              Type.STRING));
+              Type.STRING,
+              Type.VARIANT));
   private static final Set<Type> SUPPORTED_VALUE_TYPES =
-      new HashSet<>(Arrays.asList(Type.INT32, Type.INT64, Type.FLOAT, Type.DOUBLE));
+      new HashSet<>(Arrays.asList(Type.INT32, Type.INT64, Type.FLOAT, Type.DOUBLE, Type.VARIANT));
 
   @Override
   public List<ParameterSpecification> getArgumentsSpecifications() {

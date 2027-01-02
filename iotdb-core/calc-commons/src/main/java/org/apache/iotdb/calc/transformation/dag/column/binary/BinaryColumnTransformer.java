@@ -81,6 +81,9 @@ public abstract class BinaryColumnTransformer extends ColumnTransformer {
       int positionCount,
       boolean[] selection);
 
+  @Override
+  protected void checkType() {}
+
   public ColumnTransformer getLeftTransformer() {
     return leftTransformer;
   }

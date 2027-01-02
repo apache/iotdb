@@ -142,6 +142,7 @@ import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isCharType;
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isNumericType;
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isTwoTypeComparable;
+import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isVariantType;
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.FIRST_AGGREGATION;
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.FIRST_BY_AGGREGATION;
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.INTEGRAL;
@@ -174,6 +175,7 @@ import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.StringType.STRING;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
 import static org.apache.tsfile.read.common.type.UnknownType.UNKNOWN;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 public class ExpressionAnalyzer {
 
@@ -964,7 +966,9 @@ public class ExpressionAnalyzer {
         case PLUS:
           Type type = process(node.getValue(), context);
 
-          if (!isNumericType(type)) {
+          // a VARIANT placeholder participates without validation here (like unary minus); the
+          // refined superType is validated by the VariantTypeRefiner
+          if (!isNumericType(type) && !isVariantType(type)) {
             // TODO: figure out a type-agnostic way of dealing with this. Maybe add a special unary
             // operator
             // that types can chose to implement, or piggyback on the existence of the negation
@@ -995,8 +999,9 @@ public class ExpressionAnalyzer {
     @Override
     public Type visitLikePredicate(
         LikePredicate node, StackableAstVisitorContext<Context> context) {
+      // a VARIANT placeholder is validated after refinement, when the column superType is known
       Type valueType = process(node.getValue(), context);
-      if (!isCharType(valueType)) {
+      if (!isCharType(valueType) && !isVariantType(valueType)) {
         throw new SemanticException(
             String.format(
                 DataNodeQueryMessages
@@ -1005,7 +1010,7 @@ public class ExpressionAnalyzer {
       }
 
       Type patternType = process(node.getPattern(), context);
-      if (!isCharType(patternType)) {
+      if (!isCharType(patternType) && !isVariantType(patternType)) {
         throw new SemanticException(
             String.format(
                 DataNodeQueryMessages
@@ -1015,7 +1020,7 @@ public class ExpressionAnalyzer {
       if (node.getEscape().isPresent()) {
         Expression escape = node.getEscape().get();
         Type escapeType = process(escape, context);
-        if (!isCharType(escapeType)) {
+        if (!isCharType(escapeType) && !isVariantType(escapeType)) {
           throw new SemanticException(
               String.format(
                   DataNodeQueryMessages
@@ -2352,6 +2357,12 @@ public class ExpressionAnalyzer {
     private void coerceType(
         Expression expression, Type actualType, Type expectedType, String message) {
       if (!actualType.equals(expectedType)) {
+        // VARIANT in a boolean context is let through (zero validation); the refined superType is
+        // rejected when the operator is built (a non-boolean operand fails the transformer type
+        // check).
+        if (actualType == VARIANT && expectedType == BOOLEAN) {
+          return;
+        }
         //        if (!typeCoercion.canCoerce(actualType, expectedType)) {
         throw new SemanticException(
             String.format(

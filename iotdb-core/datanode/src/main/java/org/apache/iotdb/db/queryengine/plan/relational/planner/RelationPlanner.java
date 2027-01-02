@@ -1892,6 +1892,10 @@ public class RelationPlanner implements AstVisitor<RelationPlan, Void> {
             sources.build(),
             sourceProperties.build());
 
+    // kept for the VARIANT refinement that re-runs the table function analysis with the refined
+    // column types
+    analysis.setTableFunctionNodeAnalysis(root.getPlanNodeId(), functionAnalysis);
+
     return new RelationPlan(root, analysis.getScope(node), outputSymbols.build(), outerContext);
   }
 

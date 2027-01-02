@@ -23,7 +23,6 @@ import org.apache.iotdb.calc.execution.operator.CommonOperatorContext;
 import org.apache.iotdb.calc.execution.operator.GroupedTopNBuilder;
 import org.apache.iotdb.calc.execution.operator.GroupedTopNRowNumberBuilder;
 import org.apache.iotdb.calc.execution.operator.Operator;
-import org.apache.iotdb.calc.execution.operator.SimpleTsBlockWithPositionComparator;
 import org.apache.iotdb.calc.execution.operator.TsBlockWithPositionComparator;
 import org.apache.iotdb.calc.execution.operator.process.ProcessOperator;
 import org.apache.iotdb.calc.i18n.CalcMessages;
@@ -31,13 +30,11 @@ import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 import org.apache.iotdb.commons.queryengine.execution.operator.source.relational.aggregation.grouped.UpdateMemory;
 import org.apache.iotdb.commons.queryengine.execution.operator.source.relational.aggregation.grouped.hash.GroupByHash;
 import org.apache.iotdb.commons.queryengine.execution.operator.source.relational.aggregation.grouped.hash.NoChannelGroupByHash;
-import org.apache.iotdb.commons.queryengine.plan.relational.planner.SortOrder;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKRankingNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 
 import org.apache.ratis.thirdparty.com.google.common.base.Supplier;
 import org.apache.ratis.thirdparty.com.google.common.base.Suppliers;
-import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
@@ -58,11 +55,11 @@ public class TopKRankingOperator implements ProcessOperator {
   private final TopKRankingNode.RankingType rankingType;
   private final List<TSDataType> inputTypes;
 
-  private final List<Integer> outputChannels;
   private final List<Integer> partitionChannels;
   private final List<TSDataType> partitionTSDataTypes;
-  private final List<Integer> sortChannels;
-  private final List<SortOrder> sortOrders;
+  // built by the caller so the sort keys are compared by their declared (refined) types while
+  // the input columns keep their physical types
+  private final TsBlockWithPositionComparator comparator;
   private final int maxRowCountPerPartition;
   private final boolean partial;
   private final Optional<Integer> hashChannel;
@@ -84,11 +81,9 @@ public class TopKRankingOperator implements ProcessOperator {
       Operator inputOperator,
       TopKRankingNode.RankingType rankingType,
       List<TSDataType> inputTypes,
-      List<Integer> outputChannels,
+      TsBlockWithPositionComparator comparator,
       List<Integer> partitionChannels,
       List<TSDataType> partitionTSDataTypes,
-      List<Integer> sortChannels,
-      List<SortOrder> sortOrders,
       int maxRowCountPerPartition,
       boolean partial,
       Optional<Integer> hashChannel,
@@ -98,24 +93,14 @@ public class TopKRankingOperator implements ProcessOperator {
     this.inputOperator = inputOperator;
     this.rankingType = rankingType;
     this.inputTypes = inputTypes;
+    this.comparator = comparator;
     this.partitionChannels = partitionChannels;
     this.partitionTSDataTypes = partitionTSDataTypes;
-    this.sortChannels = sortChannels;
-    this.sortOrders = sortOrders;
     this.maxRowCountPerPartition = maxRowCountPerPartition;
     this.partial = partial;
     this.hashChannel = hashChannel;
     this.expectedPositions = expectedPositions;
     this.maxFlushableBytes = maxPartialMemory.orElse(Long.MAX_VALUE);
-
-    ImmutableList.Builder<Integer> outputChannelsBuilder = ImmutableList.builder();
-    for (int channel : outputChannels) {
-      outputChannelsBuilder.add(channel);
-    }
-    if (partial) {
-      outputChannelsBuilder.add(outputChannels.size());
-    }
-    this.outputChannels = outputChannelsBuilder.build();
 
     this.groupByHashSupplier = getGroupByHashSupplier();
     this.groupedTopNBuilderSupplier = getGroupedTopNBuilderSupplier();
@@ -140,8 +125,6 @@ public class TopKRankingOperator implements ProcessOperator {
 
   private Supplier<GroupedTopNBuilder> getGroupedTopNBuilderSupplier() {
     if (rankingType == TopKRankingNode.RankingType.ROW_NUMBER) {
-      TsBlockWithPositionComparator comparator =
-          new SimpleTsBlockWithPositionComparator(inputTypes, sortChannels, sortOrders);
       return () ->
           new GroupedTopNRowNumberBuilder(
               inputTypes,

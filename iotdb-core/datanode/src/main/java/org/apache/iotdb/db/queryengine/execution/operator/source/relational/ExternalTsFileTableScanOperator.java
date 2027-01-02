@@ -64,7 +64,13 @@ public class ExternalTsFileTableScanOperator extends TableScanOperator {
     this.seriesScanUtil =
         new ExternalTsFileSeriesScanUtil(
             constructAlignedPath(
-                deviceEntry, measurementColumnNames, measurementSchemas, allSensors),
+                deviceEntry,
+                measurementColumnNames,
+                variantColumnsIndexArray != null
+                    ? AbstractTableScanOperator.resolveMeasurementSchemas(
+                        deviceEntry, measurementSchemas, variantColumnsIndexArray)
+                    : measurementSchemas,
+                allSensors),
             scanOrder,
             seriesScanOptions,
             ((OperatorContext) operatorContext).getInstanceContext(),

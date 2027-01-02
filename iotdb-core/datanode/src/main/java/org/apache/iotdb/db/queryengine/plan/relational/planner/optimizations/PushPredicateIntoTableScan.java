@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.TableScanNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummary;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Assignments;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.OrderingScheme;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.SortOrder;
@@ -149,6 +150,7 @@ import static org.apache.iotdb.db.queryengine.plan.relational.planner.optimizati
 import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkState;
 import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap.toImmutableMap;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 /**
  * <b>Optimization phase:</b> Logical plan planning.
@@ -777,7 +779,9 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
         final DeviceTableScanNode tableScanNode, final List<Expression> metadataExpressions) {
 
       final List<String> attributeColumns = new ArrayList<>();
+      final List<String> variantColumns = new ArrayList<>();
       int attributeIndex = 0;
+      int variantIndex = 0;
       for (final Map.Entry<Symbol, ColumnSchema> entry :
           tableScanNode.getAssignments().entrySet()) {
         final Symbol columnSymbol = entry.getKey();
@@ -785,6 +789,10 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
         if (ATTRIBUTE.equals(columnSchema.getColumnCategory())) {
           attributeColumns.add(columnSchema.getName());
           tableScanNode.getTagAndAttributeIndexMap().put(columnSymbol, attributeIndex++);
+        } else if (FIELD.equals(columnSchema.getColumnCategory())
+            && VARIANT.equals(columnSchema.getType())) {
+          variantColumns.add(columnSchema.getName());
+          tableScanNode.getVariantColumnsIndexMap().put(columnSymbol, variantIndex++);
         }
       }
 
@@ -799,9 +807,15 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
                               expression, tableScanNode.getAssignments()))
                   .collect(Collectors.toList()),
               attributeColumns,
-              Collections.emptyList(),
+              variantColumns,
               queryContext,
               tableScanNode.getPlanNodeId());
+      final List<VariantColumnSummary> variantColumnSummaries =
+          deviceEntryDataSetResult.getVariantColumnSummaries();
+      tableScanNode.setVariantColumnSummaries(variantColumnSummaries);
+      if (!variantColumnSummaries.isEmpty()) {
+        queryContext.setHasVariantColumn(true);
+      }
       final DeviceEntryDataSet deviceEntryDataSet = deviceEntryDataSetResult.getDataSet();
       boolean dataSetTransferred = false;
       try {

@@ -21,6 +21,7 @@ package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.exception.IoTDBException;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummary;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
@@ -37,6 +38,7 @@ import org.apache.iotdb.commons.schema.filter.impl.singlechild.TagFilter;
 import org.apache.iotdb.commons.schema.filter.impl.values.PreciseFilter;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.column.AttributeColumnSchema;
+import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
@@ -48,6 +50,7 @@ import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSet;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSetResult;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.FetchDevice;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowDevice;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
@@ -158,7 +161,7 @@ public class TableDeviceSchemaFetcherTest {
                 TABLE,
                 List.of(tupleIn("1", "2", "3", "2"), filter),
                 List.of("label"),
-                Collections.emptyList(),
+                List.of(),
                 context,
                 context.getQueryId().genPlanNodeId())
             .getDataSet()) {
@@ -175,6 +178,66 @@ public class TableDeviceSchemaFetcherTest {
         new Binary[] {binary("Rome"), binary("drop")}, entries.get(0).getAttributeColumnValues());
     FetchDevice request = onlyRequest(FetchDevice.class);
     assertEquals(List.of(device("2"), device("3")), request.getPartitionKeyList());
+  }
+
+  @Test
+  public void testVariantColumnSummariesFoldProducedDevices() throws IoTDBException, IOException {
+    commitVariantTable();
+    mockDevices(new String[] {"s", "1", "keep", "Paris"}, new String[] {"s", "2", "keep", "Paris"});
+    DeviceEntryDataSetResult result =
+        fetcher.fetchDeviceSchemaForDataQueryAsDataSet(
+            DATABASE,
+            TABLE,
+            List.of(tupleIn("1", "2")),
+            List.of("label"),
+            List.of("v1", "v2"),
+            context,
+            context.getQueryId().genPlanNodeId());
+    try (DeviceEntryDataSet data = result.getDataSet()) {
+      assertEquals(2, data.getEntryCount());
+    }
+    // the mocked FetchDevice result carries no variant column value, so every produced device
+    // reports UNKNOWN for both columns: the superType stays unresolved (null) while the UNKNOWN
+    // type is recorded in actualTypes
+    List<VariantColumnSummary> summaries = result.getVariantColumnSummaries();
+    assertEquals(2, summaries.size());
+    assertEquals("v1", summaries.get(0).getColumnName());
+    assertEquals("v2", summaries.get(1).getColumnName());
+    for (VariantColumnSummary summary : summaries) {
+      assertNull(summary.getSuperType());
+      assertEquals(Set.of(TSDataType.UNKNOWN), summary.getActualTypes());
+    }
+  }
+
+  private void commitVariantTable() {
+    TsTable table = new TsTable(TABLE);
+    table.addColumnSchema(new TagColumnSchema("site", TSDataType.STRING));
+    table.addColumnSchema(new TagColumnSchema("id", TSDataType.STRING));
+    table.addColumnSchema(new AttributeColumnSchema("label", TSDataType.STRING));
+    table.addColumnSchema(new AttributeColumnSchema("city", TSDataType.STRING));
+    table.addColumnSchema(new FieldColumnSchema("v1", TSDataType.VARIANT));
+    table.addColumnSchema(new FieldColumnSchema("v2", TSDataType.VARIANT));
+    tables.preUpdateTable(DATABASE, table, null);
+    tables.commitUpdateTable(DATABASE, TABLE, null, null);
+  }
+
+  @Test
+  public void testNoVariantSummariesWithoutVariantColumns() throws IoTDBException, IOException {
+    cache.putAttributes(DATABASE, device("1"), Map.of("label", binary("keep")));
+    mockDevices();
+    DeviceEntryDataSetResult result =
+        fetcher.fetchDeviceSchemaForDataQueryAsDataSet(
+            DATABASE,
+            TABLE,
+            List.of(tupleIn("1")),
+            List.of("label"),
+            List.of(),
+            context,
+            context.getQueryId().genPlanNodeId());
+    try (DeviceEntryDataSet data = result.getDataSet()) {
+      assertEquals(1, data.getEntryCount());
+    }
+    assertTrue(result.getVariantColumnSummaries().isEmpty());
   }
 
   @Test

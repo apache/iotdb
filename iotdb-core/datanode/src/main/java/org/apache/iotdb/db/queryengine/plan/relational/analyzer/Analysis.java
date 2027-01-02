@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.i18n.QueryMessages;
 import org.apache.iotdb.commons.partition.DataPartition;
 import org.apache.iotdb.commons.partition.SchemaPartition;
+import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
@@ -292,6 +293,11 @@ public class Analysis implements IAnalysis {
 
   private final Map<NodeRef<TableFunctionInvocation>, TableFunctionInvocationAnalysis>
       tableFunctionAnalyses = new LinkedHashMap<>();
+
+  // analyze-time table function analyses keyed by the plan node they were planned into, kept for
+  // the VARIANT type refinement that re-runs the analysis with the refined column types
+  private final Map<PlanNodeId, TableFunctionInvocationAnalysis> tableFunctionNodeAnalyses =
+      new LinkedHashMap<>();
 
   private final Map<QualifiedObjectName, Map<Symbol, ColumnSchema>> tableColumnSchemas =
       new HashMap<>();
@@ -1175,6 +1181,15 @@ public class Analysis implements IAnalysis {
 
   public TableFunctionInvocationAnalysis getTableFunctionAnalysis(TableFunctionInvocation node) {
     return tableFunctionAnalyses.get(NodeRef.of(node));
+  }
+
+  public void setTableFunctionNodeAnalysis(
+      PlanNodeId planNodeId, TableFunctionInvocationAnalysis analysis) {
+    tableFunctionNodeAnalyses.put(planNodeId, analysis);
+  }
+
+  public TableFunctionInvocationAnalysis getTableFunctionNodeAnalysis(PlanNodeId planNodeId) {
+    return tableFunctionNodeAnalyses.get(planNodeId);
   }
 
   @Override

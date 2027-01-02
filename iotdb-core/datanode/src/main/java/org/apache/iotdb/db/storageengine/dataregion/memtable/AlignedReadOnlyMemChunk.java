@@ -80,6 +80,10 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
   // Only used when StreamingQueryMemChunk is configured as false
   private MemPointIterator nonStreamingTimeValuePairIterator;
 
+  // Logical types (a VARIANT column's logical type is VARIANT), or null when they equal the
+  // actual types in dataTypes.
+  private List<TSDataType> logicalDataTypes;
+
   /**
    * The constructor for Aligned type.
    *
@@ -410,6 +414,11 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
   }
 
   @Override
+  public void setLogicalDataTypes(List<TSDataType> logicalDataTypes) {
+    this.logicalDataTypes = logicalDataTypes;
+  }
+
+  @Override
   public MemPointIterator createMemPointIterator(Ordering scanOrder, Filter globalTimeFilter) {
     List<AlignedTVList> tvLists = new ArrayList<>(alignedTvListQueryMap.size());
     List<Integer> tvListRowCounts = new ArrayList<>(alignedTvListQueryMap.size());
@@ -417,19 +426,24 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
       tvLists.add((AlignedTVList) entry.getKey());
       tvListRowCounts.add(entry.getValue());
     }
-    return MemPointIteratorFactory.create(
-        dataTypes,
-        columnIndexList,
-        tvLists,
-        tvListRowCounts,
-        scanOrder,
-        globalTimeFilter,
-        timeColumnDeletion,
-        valueColumnsDeletionList,
-        floatPrecision,
-        encodingList,
-        context.isIgnoreAllNullRows(),
-        MAX_NUMBER_OF_POINTS_IN_PAGE,
-        context);
+    MemPointIterator iterator =
+        MemPointIteratorFactory.create(
+            dataTypes,
+            columnIndexList,
+            tvLists,
+            tvListRowCounts,
+            scanOrder,
+            globalTimeFilter,
+            timeColumnDeletion,
+            valueColumnsDeletionList,
+            floatPrecision,
+            encodingList,
+            context.isIgnoreAllNullRows(),
+            MAX_NUMBER_OF_POINTS_IN_PAGE,
+            context);
+    if (logicalDataTypes != null) {
+      iterator.setLogicalDataTypes(logicalDataTypes);
+    }
+    return iterator;
   }
 }

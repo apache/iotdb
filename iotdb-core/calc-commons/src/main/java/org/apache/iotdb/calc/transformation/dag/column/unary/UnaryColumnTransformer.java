@@ -53,14 +53,21 @@ public abstract class UnaryColumnTransformer extends ColumnTransformer {
     childColumnTransformer.clearCache();
   }
 
+  /**
+   * The declared type of the child expression. Transformers read the child column through this type
+   * ({@code getChildType().getLong(column, i)}): a VariantColumn reports {@code getDataType() ==
+   * VARIANT} but its getters read the value by the row's logical type.
+   */
+  protected Type getChildType() {
+    return childColumnTransformer.getType();
+  }
+
   public ColumnTransformer getChildColumnTransformer() {
     return childColumnTransformer;
   }
 
   @Override
-  protected void checkType() {
-    // do nothing
-  }
+  protected void checkType() {}
 
   protected abstract void doTransform(Column column, ColumnBuilder columnBuilder);
 

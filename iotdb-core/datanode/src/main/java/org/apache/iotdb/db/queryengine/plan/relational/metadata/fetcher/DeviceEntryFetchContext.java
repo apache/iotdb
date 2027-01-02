@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher;
 
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummaryCollector;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.AlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.AbstractDeviceEntryMaterializer;
@@ -37,6 +38,8 @@ public final class DeviceEntryFetchContext {
   private Predicate<AlignedDeviceEntry> tupleResidualFilter = entry -> true;
   private boolean mayContainDuplicateDevice;
   private boolean containsNonAlignedDevice;
+  // present only for the data-set query path that requested VARIANT column summaries
+  private VariantColumnSummaryCollector variantColumnSummaryCollector;
   // VARIANT columns requested by the query, in request order; null means unspecified and the
   // fetcher falls back to all VARIANT columns of the table
   private List<String> variantColumns;
@@ -86,6 +89,15 @@ public final class DeviceEntryFetchContext {
 
   public void markContainsNonAlignedDevice() {
     containsNonAlignedDevice = true;
+  }
+
+  public VariantColumnSummaryCollector getVariantColumnSummaryCollector() {
+    return variantColumnSummaryCollector;
+  }
+
+  public void setVariantColumnSummaryCollector(
+      final VariantColumnSummaryCollector variantColumnSummaryCollector) {
+    this.variantColumnSummaryCollector = variantColumnSummaryCollector;
   }
 
   public List<String> getVariantColumns() {

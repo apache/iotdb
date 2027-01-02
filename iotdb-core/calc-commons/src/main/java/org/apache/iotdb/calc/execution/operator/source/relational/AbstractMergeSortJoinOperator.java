@@ -25,6 +25,7 @@ import org.apache.iotdb.calc.execution.operator.Operator;
 import org.apache.iotdb.calc.execution.operator.process.join.merge.comparator.JoinKeyComparator;
 import org.apache.iotdb.calc.plan.planner.CommonOperatorUtils;
 import org.apache.iotdb.calc.plan.planner.memory.MemoryReservationManager;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.block.column.ColumnBuilder;
@@ -485,7 +486,7 @@ public abstract class AbstractMergeSortJoinOperator extends AbstractOperator {
       if (leftBlock.getColumn(idx).isNull(leftIndex)) {
         columnBuilder.appendNull();
       } else {
-        columnBuilder.write(leftBlock.getColumn(idx), leftIndex);
+        ColumnWriteUtils.writeValue(columnBuilder, leftBlock.getColumn(idx), leftIndex);
       }
     }
   }
@@ -507,7 +508,8 @@ public abstract class AbstractMergeSortJoinOperator extends AbstractOperator {
           .isNull(rightIndex)) {
         columnBuilder.appendNull();
       } else {
-        columnBuilder.write(
+        ColumnWriteUtils.writeValue(
+            columnBuilder,
             rightBlockList.get(rightBlockListIdx).getColumn(rightOutputSymbolIdxArray[i]),
             rightIndex);
       }

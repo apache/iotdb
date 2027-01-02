@@ -1194,6 +1194,7 @@ public class TableDistributedPlanGenerator
                         node.getAssignments(),
                         new ArrayList<>(),
                         node.getTagAndAttributeIndexMap(),
+                        node.getVariantColumnsIndexMap(),
                         node.getScanOrder(),
                         node.getTimePredicate().orElse(null),
                         node.getPushDownPredicate(),
@@ -1415,6 +1416,7 @@ public class TableDistributedPlanGenerator
                           node.getAssignments(),
                           new ArrayList<>(),
                           node.getTagAndAttributeIndexMap(),
+                          node.getVariantColumnsIndexMap(),
                           node.getScanOrder(),
                           node.getTimePredicate().orElse(null),
                           node.getPushDownPredicate(),
@@ -1560,6 +1562,7 @@ public class TableDistributedPlanGenerator
             node.getAssignments(),
             new ArrayList<>(),
             node.getTagAndAttributeIndexMap(),
+            node.getVariantColumnsIndexMap(),
             node.getScanOrder(),
             node.getTimePredicate().orElse(null),
             node.getPushDownPredicate(),
@@ -2151,7 +2154,8 @@ public class TableDistributedPlanGenerator
                               intermediate.getPreGroupedSymbols(),
                               intermediate.getStep(),
                               intermediate.getHashSymbol(),
-                              intermediate.getGroupIdSymbol());
+                              intermediate.getGroupIdSymbol(),
+                              intermediate.getGroupingKeysMapping());
                       if (physicalAggregation.isStreamable() && childOrdering != null) {
                         nodeOrderingMap.put(planNodeId, expectedOrderingSchema);
                       }
@@ -2202,7 +2206,8 @@ public class TableDistributedPlanGenerator
                           intermediate.getPreGroupedSymbols(),
                           intermediate.getStep(),
                           intermediate.getHashSymbol(),
-                          intermediate.getGroupIdSymbol());
+                          intermediate.getGroupIdSymbol(),
+                          intermediate.getGroupingKeysMapping());
                   if (node.isStreamable() && childOrdering != null) {
                     nodeOrderingMap.put(planNodeId, expectedOrderingSchema);
                   }
@@ -2728,6 +2733,7 @@ public class TableDistributedPlanGenerator
             template.getAssignments(),
             new ArrayList<>(),
             template.getTagAndAttributeIndexMap(),
+            template.getVariantColumnsIndexMap(),
             template.getScanOrder(),
             template.getTimePredicate().orElse(null),
             template.getPushDownPredicate(),
@@ -3467,6 +3473,7 @@ public class TableDistributedPlanGenerator
                           partialAggTableScanNode.getAssignments(),
                           new ArrayList<>(),
                           partialAggTableScanNode.getTagAndAttributeIndexMap(),
+                          partialAggTableScanNode.getVariantColumnsIndexMap(),
                           partialAggTableScanNode.getScanOrder(),
                           partialAggTableScanNode.getTimePredicate().orElse(null),
                           partialAggTableScanNode.getPushDownPredicate(),

@@ -50,6 +50,7 @@ public class FirstAccumulator implements TableAccumulator {
   protected final Type type;
   private final TypeServices.PrimitiveColumnValueSetter valueSetter;
   private final TypeServices.StatisticsValueSetter statisticsValueSetter;
+  private final boolean isVariant;
   protected TsPrimitiveType firstValue;
   protected long minTime = Long.MAX_VALUE;
   protected boolean initResult = false;
@@ -59,6 +60,7 @@ public class FirstAccumulator implements TableAccumulator {
   public FirstAccumulator(TSDataType seriesDataType, boolean canFinishAfterInit) {
     this.seriesDataType = seriesDataType;
     this.type = Type.fromTsDataType(seriesDataType);
+    this.isVariant = seriesDataType == TSDataType.VARIANT;
     this.firstValue = type.getTsPrimitiveType();
     this.valueSetter = TypeServices.PRIMITIVE_COLUMN_VALUE_SETTER_SERVICE.call(type);
     this.statisticsValueSetter = TypeServices.STATISTICS_VALUE_SETTER_SERVICE.call(type);
@@ -157,14 +159,22 @@ public class FirstAccumulator implements TableAccumulator {
 
       if (!timeColumn.isNull(position)) {
         if (checkAndUpdateFirstTime(timeColumn.getLong(position))) {
-          valueSetter.set(firstValue, valueColumn, position);
+          setValue(valueColumn, position);
         }
         if (canFinishAfterInit) {
           return;
         }
       } else if (checkAndUpdateNullTime()) {
-        valueSetter.set(firstValue, valueColumn, position);
+        setValue(valueColumn, position);
       }
+    }
+  }
+
+  private void setValue(Column valueColumn, int position) {
+    if (isVariant) {
+      firstValue = valueColumn.getTsPrimitiveType(position);
+    } else {
+      valueSetter.set(firstValue, valueColumn, position);
     }
   }
 
@@ -182,13 +192,17 @@ public class FirstAccumulator implements TableAccumulator {
       value = new Binary(TSDataType.getDateStringValue((Integer) value), StandardCharsets.UTF_8);
     }
     if (checkAndUpdateFirstTime(statistics[0].getStartTime())) {
-      statisticsValueSetter.set(
-          firstValue,
-          value,
-          () ->
-              new UnSupportedDataTypeException(
-                  String.format(
-                      CalcMessages.UNSUPPORTED_DATA_TYPE_IN_FIRST_AGGREGATION, seriesDataType)));
+      if (seriesDataType == TSDataType.VARIANT) {
+        firstValue = TsPrimitiveType.getByType(statistics[0].getType(), value);
+      } else {
+        statisticsValueSetter.set(
+            firstValue,
+            value,
+            () ->
+                new UnSupportedDataTypeException(
+                    String.format(
+                        CalcMessages.UNSUPPORTED_DATA_TYPE_IN_FIRST_AGGREGATION, seriesDataType)));
+      }
     }
   }
 
@@ -219,13 +233,13 @@ public class FirstAccumulator implements TableAccumulator {
 
   private void updateFirstValue(TsPrimitiveType value, long curTime) {
     if (checkAndUpdateFirstTime(curTime)) {
-      firstValue.copy(value);
+      firstValue = value;
     }
   }
 
   private void updateNullTimeValue(TsPrimitiveType value) {
     if (checkAndUpdateNullTime()) {
-      firstValue.copy(value);
+      firstValue = value;
     }
   }
 

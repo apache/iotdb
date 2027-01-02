@@ -22,6 +22,7 @@ package org.apache.iotdb.calc.execution.operator.process;
 import org.apache.iotdb.calc.execution.operator.CommonOperatorContext;
 import org.apache.iotdb.calc.execution.operator.Operator;
 import org.apache.iotdb.calc.plan.planner.CommonOperatorUtils;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
@@ -159,7 +160,7 @@ public final class UnpivotOperator implements ProcessOperator {
     if (column.isNull(row)) {
       output.getColumnBuilder(channel).appendNull();
     } else {
-      output.getColumnBuilder(channel).write(column, row);
+      ColumnWriteUtils.writeValue(output.getColumnBuilder(channel), column, row);
     }
   }
 

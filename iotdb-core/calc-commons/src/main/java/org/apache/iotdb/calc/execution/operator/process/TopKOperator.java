@@ -22,6 +22,7 @@ package org.apache.iotdb.calc.execution.operator.process;
 import org.apache.iotdb.calc.execution.filter.TopKRuntimeFilter;
 import org.apache.iotdb.calc.execution.operator.CommonOperatorContext;
 import org.apache.iotdb.calc.execution.operator.Operator;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.calc.utils.TypeServices;
 import org.apache.iotdb.calc.utils.datastructure.MergeSortHeap;
 import org.apache.iotdb.calc.utils.datastructure.MergeSortKey;
@@ -334,7 +335,8 @@ public abstract class TopKOperator implements ProcessOperator {
           valueColumnBuilders[j].appendNull();
           continue;
         }
-        valueColumnBuilders[j].write(targetBlock.getColumn(j), mergeSortKey.rowIndex);
+        ColumnWriteUtils.writeValue(
+            valueColumnBuilders[j], targetBlock.getColumn(j), mergeSortKey.rowIndex);
       }
       resultReturnSize += 1;
       tsBlockBuilder.declarePosition();

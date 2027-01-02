@@ -32,6 +32,7 @@ import org.apache.iotdb.calc.transformation.dag.column.multi.MappableUDFColumnTr
 import org.apache.iotdb.calc.transformation.dag.column.multi.MultiColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.ternary.TernaryColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.unary.UnaryColumnTransformer;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
@@ -43,6 +44,7 @@ import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
 import org.apache.tsfile.read.common.block.column.TimeColumnBuilder;
+import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.RamUsageEstimator;
 
@@ -216,6 +218,8 @@ public class FilterAndProjectOperator implements ProcessOperator {
     int rowCount = 0;
     for (int i = 0, n = resultColumns.size(); i < n; i++) {
       Column curColumn = resultColumns.get(i);
+      ColumnBuilder columnBuilder = columnBuilders[i];
+      boolean variantBuilder = columnBuilder instanceof VariantColumnBuilder;
       for (int j = 0; j < positionCount; j++) {
         if (satisfy(filterColumn, j)) {
           if (i == 0) {
@@ -223,9 +227,11 @@ public class FilterAndProjectOperator implements ProcessOperator {
             timeBuilder.writeLong(originTimeColumn.getLong(j));
           }
           if (curColumn.isNull(j)) {
-            columnBuilders[i].appendNull();
+            columnBuilder.appendNull();
+          } else if (variantBuilder) {
+            ColumnWriteUtils.writeValue(columnBuilder, curColumn, j);
           } else {
-            columnBuilders[i].write(curColumn, j);
+            columnBuilder.write(curColumn, j);
           }
         }
       }
@@ -242,15 +248,19 @@ public class FilterAndProjectOperator implements ProcessOperator {
     int rowCount = 0;
     for (int i = 0, n = resultColumns.size(); i < n; i++) {
       Column curColumn = resultColumns.get(i);
+      ColumnBuilder columnBuilder = columnBuilders[i];
+      boolean variantBuilder = columnBuilder instanceof VariantColumnBuilder;
       for (int j = 0; j < positionCount; j++) {
         if (satisfy(filterColumn, j)) {
           if (i == 0) {
             rowCount++;
           }
           if (curColumn.isNull(j)) {
-            columnBuilders[i].appendNull();
+            columnBuilder.appendNull();
+          } else if (variantBuilder) {
+            ColumnWriteUtils.writeValue(columnBuilder, curColumn, j);
           } else {
-            columnBuilders[i].write(curColumn, j);
+            columnBuilder.write(curColumn, j);
           }
         }
       }

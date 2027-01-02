@@ -81,6 +81,20 @@ public class DatasetHeader {
     return isIgnoreTimestamp;
   }
 
+  /**
+   * Replaces the data type of one output column, e.g. when VariantTypeRefiner re-infers a VARIANT
+   * placeholder output type from the column superType.
+   */
+  public void updateColumnType(int columnIndex, TSDataType dataType) {
+    ColumnHeader oldHeader = columnHeaders.get(columnIndex);
+    if (oldHeader.getColumnType() == dataType) {
+      return;
+    }
+    columnHeaders.set(columnIndex, oldHeader.withDataType(dataType));
+    respDataTypes = null;
+    respDataTypeList = null;
+  }
+
   public void setTreeColumnToTsBlockIndexMap(List<String> outputColumnNames) {
     this.columnToTsBlockIndexMap = new HashMap<>(outputColumnNames.size());
     for (int i = 0; i < outputColumnNames.size(); i++) {

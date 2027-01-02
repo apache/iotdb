@@ -22,6 +22,7 @@ package org.apache.iotdb.db.queryengine.plan.analyze;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.queryengine.plan.analyze.ITableTypeProvider;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
@@ -418,6 +419,24 @@ public class PredicateUtils {
       String timeColumnName,
       ZoneId zoneId,
       TimeUnit currPrecision) {
+    return convertPredicateToFilter(
+        predicate,
+        measurementColumnsIndexMap,
+        schemaMap,
+        timeColumnName,
+        zoneId,
+        currPrecision,
+        null);
+  }
+
+  public static Filter convertPredicateToFilter(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression predicate,
+      Map<String, Integer> measurementColumnsIndexMap,
+      Map<Symbol, ColumnSchema> schemaMap,
+      String timeColumnName,
+      ZoneId zoneId,
+      TimeUnit currPrecision,
+      ITableTypeProvider typeProvider) {
     if (predicate == null) {
       return null;
     }
@@ -425,7 +444,8 @@ public class PredicateUtils {
         new org.apache.iotdb.db.queryengine.plan.relational.analyzer.predicate
             .ConvertPredicateToFilterVisitor(timeColumnName, zoneId, currPrecision),
         new org.apache.iotdb.db.queryengine.plan.relational.analyzer.predicate
-            .ConvertPredicateToFilterVisitor.Context(measurementColumnsIndexMap, schemaMap));
+            .ConvertPredicateToFilterVisitor.Context(
+            measurementColumnsIndexMap, schemaMap, typeProvider));
   }
 
   /**

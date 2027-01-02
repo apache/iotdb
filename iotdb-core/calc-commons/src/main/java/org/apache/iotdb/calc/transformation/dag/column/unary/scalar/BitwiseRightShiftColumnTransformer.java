@@ -24,24 +24,69 @@ import org.apache.iotdb.calc.transformation.dag.util.BitwiseUtils;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.read.common.type.TypeEnum;
 
 public class BitwiseRightShiftColumnTransformer extends AbstractBitwiseColumnTransformer {
+
+  private final TypeEnum childEnum;
 
   public BitwiseRightShiftColumnTransformer(
       Type returnType, ColumnTransformer childColumnTransformer, long rightValue) {
     super(returnType, childColumnTransformer, rightValue);
+    this.childEnum = getChildType().getTypeEnum();
   }
 
   @Override
-  protected void transform(Column column, ColumnBuilder columnBuilder, int i) {
-    if (TSDataType.INT32.equals(column.getDataType())) {
-      int leftValue = column.getInt(i);
-      columnBuilder.writeInt(BitwiseUtils.bitwiseRightShiftTransform(leftValue, rightValue));
-    } else if (TSDataType.INT64.equals(column.getDataType())) {
-      long leftValue = column.getLong(i);
-      columnBuilder.writeLong(BitwiseUtils.bitwiseRightShiftTransform(leftValue, rightValue));
+  protected void transform(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
+    if (childEnum == TypeEnum.INT32) {
+      transformInt(column, columnBuilder, selection);
+    } else {
+      transformLong(column, columnBuilder, selection);
+    }
+  }
+
+  private void transformInt(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
+    if (selection == null) {
+      for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+        if (!column.isNull(i)) {
+          columnBuilder.writeInt(
+              BitwiseUtils.bitwiseRightShiftTransform(column.getInt(i), rightValue));
+        } else {
+          columnBuilder.appendNull();
+        }
+      }
+    } else {
+      for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+        if (selection[i] && !column.isNull(i)) {
+          columnBuilder.writeInt(
+              BitwiseUtils.bitwiseRightShiftTransform(column.getInt(i), rightValue));
+        } else {
+          columnBuilder.appendNull();
+        }
+      }
+    }
+  }
+
+  private void transformLong(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
+    if (selection == null) {
+      for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+        if (!column.isNull(i)) {
+          columnBuilder.writeLong(
+              BitwiseUtils.bitwiseRightShiftTransform(column.getLong(i), rightValue));
+        } else {
+          columnBuilder.appendNull();
+        }
+      }
+    } else {
+      for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+        if (selection[i] && !column.isNull(i)) {
+          columnBuilder.writeLong(
+              BitwiseUtils.bitwiseRightShiftTransform(column.getLong(i), rightValue));
+        } else {
+          columnBuilder.appendNull();
+        }
+      }
     }
   }
 }

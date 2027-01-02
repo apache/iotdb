@@ -20,49 +20,11 @@
 package org.apache.iotdb.calc.transformation.dag.column.unary.scalar;
 
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
-import org.apache.iotdb.calc.transformation.dag.column.unary.UnaryColumnTransformer;
 
-import org.apache.tsfile.block.column.Column;
-import org.apache.tsfile.block.column.ColumnBuilder;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 
-public class CoshColumnTransformer extends UnaryColumnTransformer {
+public class CoshColumnTransformer extends AbstractDoubleMathColumnTransformer {
   public CoshColumnTransformer(Type returnType, ColumnTransformer childColumnTransformer) {
-    super(returnType, childColumnTransformer);
-  }
-
-  @Override
-  protected void doTransform(Column column, ColumnBuilder columnBuilder) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (!column.isNull(i)) {
-        transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
-  }
-
-  @Override
-  protected void doTransform(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (selection[i] && !column.isNull(i)) {
-        transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
-  }
-
-  private void transform(Column column, ColumnBuilder columnBuilder, int i) {
-    if (TSDataType.DOUBLE.equals(column.getDataType())) {
-      columnBuilder.writeDouble(Math.cosh(column.getDouble(i)));
-    } else if (TSDataType.FLOAT.equals(column.getDataType())) {
-      columnBuilder.writeDouble(Math.cosh(column.getFloat(i)));
-    } else if (TSDataType.INT32.equals(column.getDataType())) {
-      columnBuilder.writeDouble(Math.cosh(column.getInt(i)));
-    } else if (TSDataType.INT64.equals(column.getDataType())) {
-      columnBuilder.writeDouble(Math.cosh((double) column.getLong(i)));
-    }
+    super(returnType, childColumnTransformer, Math::cosh);
   }
 }

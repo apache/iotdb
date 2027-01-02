@@ -95,6 +95,7 @@ public class TableScanOperatorTest {
             seriesScanOptions,
             measurementColumnNames,
             measurementSchemas,
+            null,
             1000);
 
     TableScanOperator operator = new TableScanOperator(parameter);

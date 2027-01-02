@@ -54,7 +54,7 @@ public class PatternRecognitionNode extends SingleChildProcessNode {
   private final List<Symbol> partitionBy;
   private final Optional<OrderingScheme> orderingScheme;
   private final Optional<Symbol> hashSymbol;
-  private final Map<Symbol, Measure> measures;
+  private Map<Symbol, Measure> measures;
   private final RowsPerMatch rowsPerMatch;
   private final Set<IrLabel> skipToLabels;
   private final SkipToPosition skipToPosition;
@@ -126,6 +126,11 @@ public class PatternRecognitionNode extends SingleChildProcessNode {
 
   public Map<Symbol, Measure> getMeasures() {
     return measures;
+  }
+
+  /** Replaces the measure type information, e.g. when the refiner refines VARIANT outputs. */
+  public void setMeasures(Map<Symbol, Measure> measures) {
+    this.measures = requireNonNull(measures, QueryMessages.EXCEPTION_MEASURES_IS_NULL_EC9D2431);
   }
 
   public RowsPerMatch getRowsPerMatch() {

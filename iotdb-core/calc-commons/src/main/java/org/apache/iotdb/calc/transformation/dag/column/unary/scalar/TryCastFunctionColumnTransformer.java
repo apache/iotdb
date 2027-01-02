@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
+import org.apache.tsfile.read.common.block.column.VariantColumn;
 import org.apache.tsfile.read.common.type.Type;
 
 import java.time.ZoneId;
@@ -53,6 +54,15 @@ public class TryCastFunctionColumnTransformer extends AbstractCastFunctionColumn
   protected void transform(Column column, ColumnBuilder columnBuilder, int i) {
     try {
       castSourceValue(column, columnBuilder, i);
+    } catch (IoTDBRuntimeException e) {
+      columnBuilder.appendNull();
+    }
+  }
+
+  @Override
+  protected void castVariantValue(VariantColumn column, ColumnBuilder columnBuilder, int position) {
+    try {
+      super.castVariantValue(column, columnBuilder, position);
     } catch (IoTDBRuntimeException e) {
       columnBuilder.appendNull();
     }

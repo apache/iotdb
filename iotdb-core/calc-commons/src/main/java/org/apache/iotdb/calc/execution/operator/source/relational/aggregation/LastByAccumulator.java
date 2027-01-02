@@ -57,7 +57,8 @@ public class LastByAccumulator implements TableAccumulator {
   private final Type xType;
   private final TypeServices.PrimitiveColumnValueSetter xValueSetter;
   private final TypeServices.StatisticsValueSetter xStatisticsValueSetter;
-  private final TsPrimitiveType xResult;
+  private final boolean isVariant;
+  private TsPrimitiveType xResult;
   private boolean xIsNull = true;
 
   protected boolean initResult = false;
@@ -72,6 +73,7 @@ public class LastByAccumulator implements TableAccumulator {
     this.xType = Type.fromTsDataType(xDataType);
     this.xValueSetter = TypeServices.PRIMITIVE_COLUMN_VALUE_SETTER_SERVICE.call(xType);
     this.xStatisticsValueSetter = TypeServices.STATISTICS_VALUE_SETTER_SERVICE.call(xType);
+    this.isVariant = xDataType == TSDataType.VARIANT;
     this.xResult = xType.getTsPrimitiveType();
   }
 
@@ -140,10 +142,10 @@ public class LastByAccumulator implements TableAccumulator {
               : xType.deserialize(ByteBuffer.wrap(bytes, offset, bytes.length - offset));
       if (!isOrderTimeNull) {
         if (checkAndUpdateLastTime(isXValueNull, curTime) && !isXValueNull) {
-          xResult.copy(value);
+          xResult = value;
         }
       } else if (checkAndUpdateNullTime(isXValueNull) && !isXValueNull) {
-        xResult.copy(value);
+        xResult = value;
       }
     }
   }
@@ -208,13 +210,17 @@ public class LastByAccumulator implements TableAccumulator {
           yLastTime = yStatistics.getEndTime();
           xIsNull = false;
 
-          xStatisticsValueSetter.set(
-              xResult,
-              xStatistics.getLastValue(),
-              () ->
-                  new UnSupportedDataTypeException(
-                      String.format(
-                          CalcMessages.UNSUPPORTED_DATA_TYPE_IN_LAST_BY_AGGREGATION, yDataType)));
+          if (xDataType == TSDataType.VARIANT) {
+            xResult = TsPrimitiveType.getByType(xStatistics.getType(), xStatistics.getLastValue());
+          } else {
+            xStatisticsValueSetter.set(
+                xResult,
+                xStatistics.getLastValue(),
+                () ->
+                    new UnSupportedDataTypeException(
+                        String.format(
+                            CalcMessages.UNSUPPORTED_DATA_TYPE_IN_LAST_BY_AGGREGATION, yDataType)));
+          }
         }
       }
     } else {
@@ -251,15 +257,23 @@ public class LastByAccumulator implements TableAccumulator {
       boolean isXValueNull = xColumn.isNull(position);
       if (!timeColumn.isNull(position)) {
         if (checkAndUpdateLastTime(isXValueNull, timeColumn.getLong(position)) && !isXValueNull) {
-          xValueSetter.set(xResult, xColumn, position);
+          setXValue(xColumn, position);
         }
       } else if (checkAndUpdateNullTime(isXValueNull) && !isXValueNull) {
-        xValueSetter.set(xResult, xColumn, position);
+        setXValue(xColumn, position);
       }
       // Descending inputs may finish within this block after the first valid order time.
       if (hasFinalResult()) {
         return;
       }
+    }
+  }
+
+  private void setXValue(Column xColumn, int position) {
+    if (isVariant) {
+      xResult = xColumn.getTsPrimitiveType(position);
+    } else {
+      xValueSetter.set(xResult, xColumn, position);
     }
   }
 

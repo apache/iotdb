@@ -38,6 +38,7 @@ import org.apache.iotdb.db.queryengine.execution.operator.window.TimeWindow;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.parameter.SeriesScanOptions;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.AlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.VariantAlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.BatchDeviceEntrySource;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
 import org.apache.iotdb.db.storageengine.dataregion.read.IQueryDataSource;
@@ -61,6 +62,7 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -93,6 +95,9 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
   protected List<String> measurementColumnNames;
   protected Set<String> allSensors;
   protected List<IMeasurementSchema> measurementSchemas;
+  // Variant column index in VariantAlignedDeviceEntry.variantColumnTypes per measurement column,
+  // or -1 for a column that is not VARIANT; null when the scan has no VARIANT column.
+  protected int[] variantColumnsIndexArray;
   protected List<TSDataType> measurementColumnTSDataTypes;
   protected int measurementCount;
 
@@ -147,6 +152,7 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
             * TSFileDescriptor.getInstance().getConfig().getPageSizeInByte();
     this.allSensors = parameter.allSensors;
     this.measurementSchemas = parameter.measurementSchemas;
+    this.variantColumnsIndexArray = parameter.variantColumnsIndexArray;
     this.measurementColumnTSDataTypes =
         parameter.measurementSchemas.stream()
             .map(IMeasurementSchema::getType)
@@ -201,18 +207,39 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
     resultTsBlockBuilder.reset();
   }
 
+  /**
+   * Placeholder entry for a device that does not exist. A scan with VARIANT columns carries
+   * all-unknown variant types, so its path schemas resolve like an empty device column.
+   */
+  protected DeviceEntry createEmptyDeviceEntry() {
+    if (variantColumnsIndexArray == null) {
+      return new AlignedDeviceEntry(SeriesScanUtil.EMPTY_DEVICE_ID, new Binary[0]);
+    }
+    TSDataType[] variantTypes = new TSDataType[variantColumnsIndexArray.length];
+    Arrays.fill(variantTypes, TSDataType.UNKNOWN);
+    return new VariantAlignedDeviceEntry(
+        SeriesScanUtil.EMPTY_DEVICE_ID, new Binary[0], variantTypes);
+  }
+
   protected void constructAlignedSeriesScanUtil() {
     DeviceEntry deviceEntry;
 
     if (getCurrentDeviceEntry() == null) {
       // for device which is not exist
-      deviceEntry = new AlignedDeviceEntry(SeriesScanUtil.EMPTY_DEVICE_ID, new Binary[0]);
+      deviceEntry = createEmptyDeviceEntry();
     } else {
       deviceEntry = getCurrentDeviceEntry();
     }
 
     AlignedFullPath alignedPath =
-        constructAlignedPath(deviceEntry, measurementColumnNames, measurementSchemas, allSensors);
+        constructAlignedPath(
+            deviceEntry,
+            measurementColumnNames,
+            variantColumnsIndexArray != null
+                ? AbstractTableScanOperator.resolveMeasurementSchemas(
+                    deviceEntry, measurementSchemas, variantColumnsIndexArray)
+                : measurementSchemas,
+            allSensors);
 
     this.seriesScanUtil =
         new AlignedSeriesScanUtil(
@@ -796,7 +823,13 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
         }
         paths.add(
             constructAlignedPath(
-                deviceEntry, measurementColumnNames, measurementSchemas, allSensors));
+                deviceEntry,
+                measurementColumnNames,
+                variantColumnsIndexArray != null
+                    ? AbstractTableScanOperator.resolveMeasurementSchemas(
+                        deviceEntry, measurementSchemas, variantColumnsIndexArray)
+                    : measurementSchemas,
+                allSensors));
       }
       currentLease =
           ((OperatorContext) operatorContext).getInstanceContext().initBatchQueryDataSource(paths);
@@ -912,6 +945,7 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
     protected final List<String> measurementColumnNames;
     protected final Set<String> allSensors;
     protected final List<IMeasurementSchema> measurementSchemas;
+    protected final int[] variantColumnsIndexArray;
     protected final List<TableAggregator> tableAggregators;
     protected final List<ColumnSchema> groupingKeySchemas;
     protected final int[] groupingKeyIndex;
@@ -940,6 +974,7 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
         List<String> measurementColumnNames,
         Set<String> allSensors,
         List<IMeasurementSchema> measurementSchemas,
+        int[] variantColumnsIndexArray,
         List<TableAggregator> tableAggregators,
         List<ColumnSchema> groupingKeySchemas,
         int[] groupingKeyIndex,
@@ -961,6 +996,7 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
       this.measurementColumnNames = measurementColumnNames;
       this.allSensors = allSensors;
       this.measurementSchemas = measurementSchemas;
+      this.variantColumnsIndexArray = variantColumnsIndexArray;
       this.tableAggregators = tableAggregators;
       this.groupingKeySchemas = groupingKeySchemas;
       this.groupingKeyIndex = groupingKeyIndex;
@@ -998,6 +1034,10 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
 
     public List<IMeasurementSchema> getMeasurementSchemas() {
       return measurementSchemas;
+    }
+
+    public int[] getVariantColumnsIndexArray() {
+      return variantColumnsIndexArray;
     }
 
     public String getTimeColumnName() {

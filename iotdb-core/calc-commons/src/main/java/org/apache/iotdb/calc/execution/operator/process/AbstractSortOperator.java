@@ -22,6 +22,7 @@ package org.apache.iotdb.calc.execution.operator.process;
 import org.apache.iotdb.calc.execution.operator.CommonOperatorContext;
 import org.apache.iotdb.calc.execution.operator.Operator;
 import org.apache.iotdb.calc.i18n.CalcMessages;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.calc.utils.datastructure.MergeSortHeap;
 import org.apache.iotdb.calc.utils.datastructure.MergeSortKey;
 import org.apache.iotdb.calc.utils.datastructure.SortKey;
@@ -200,7 +201,7 @@ public abstract class AbstractSortOperator implements ProcessOperator {
           valueColumnBuilders[j].appendNull();
           continue;
         }
-        valueColumnBuilders[j].write(tsBlock.getColumn(j), sortKey.rowIndex);
+        ColumnWriteUtils.writeValue(valueColumnBuilders[j], tsBlock.getColumn(j), sortKey.rowIndex);
       }
       tsBlockBuilder.declarePosition();
       curRow++;
@@ -231,7 +232,8 @@ public abstract class AbstractSortOperator implements ProcessOperator {
           valueColumnBuilders[i].appendNull();
           continue;
         }
-        valueColumnBuilders[i].write(targetBlock.getColumn(i), mergeSortKey.rowIndex);
+        ColumnWriteUtils.writeValue(
+            valueColumnBuilders[i], targetBlock.getColumn(i), mergeSortKey.rowIndex);
       }
       tsBlockBuilder.declarePosition();
 

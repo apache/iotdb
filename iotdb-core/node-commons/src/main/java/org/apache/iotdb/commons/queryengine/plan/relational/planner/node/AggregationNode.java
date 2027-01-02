@@ -43,6 +43,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,6 +63,10 @@ public class AggregationNode extends SingleChildProcessNode {
   private final Step step;
   private final Optional<Symbol> hashSymbol;
   private final Optional<Symbol> groupIdSymbol;
+  // Materialized grouping keys: input grouping key symbol -> output symbol exposed to the
+  // operators above this node. Only a VARIANT grouping key materialized to its refined superType
+  // has an entry (the raw input symbol stays a variant column below the node); empty otherwise.
+  private final Map<Symbol, Symbol> groupingKeysMapping;
   private final List<Symbol> outputs;
 
   public static AggregationNode singleAggregation(
@@ -89,6 +94,28 @@ public class AggregationNode extends SingleChildProcessNode {
       Step step,
       Optional<Symbol> hashSymbol,
       Optional<Symbol> groupIdSymbol) {
+    this(
+        id,
+        source,
+        aggregations,
+        groupingSets,
+        preGroupedSymbols,
+        step,
+        hashSymbol,
+        groupIdSymbol,
+        ImmutableMap.of());
+  }
+
+  public AggregationNode(
+      PlanNodeId id,
+      PlanNode source,
+      Map<Symbol, Aggregation> aggregations,
+      GroupingSetDescriptor groupingSets,
+      List<Symbol> preGroupedSymbols,
+      Step step,
+      Optional<Symbol> hashSymbol,
+      Optional<Symbol> groupIdSymbol,
+      Map<Symbol, Symbol> groupingKeysMapping) {
     super(id);
     this.child = source;
     this.aggregations =
@@ -125,8 +152,18 @@ public class AggregationNode extends SingleChildProcessNode {
             .EXCEPTION_PRE_MINUS_GROUPED_SYMBOLS_MUST_BE_A_SUBSET_OF_THE_GROUPING_KEYS_AFC6C33D);
     this.preGroupedSymbols = ImmutableList.copyOf(preGroupedSymbols);
 
+    this.groupingKeysMapping =
+        ImmutableMap.copyOf(
+            requireNonNull(
+                groupingKeysMapping, QueryMessages.EXCEPTION_GROUPINGKEYSMAPPING_IS_NULL_F65FFE60));
+    checkArgument(
+        groupingSets.getGroupingKeys().containsAll(this.groupingKeysMapping.keySet()),
+        QueryMessages
+            .EXCEPTION_GROUPINGKEYSMAPPING_CONTAINS_SYMBOLS_THAT_ARE_NOT_GROUPING_KEYS_ARG_A8C05603,
+        this.groupingKeysMapping.keySet());
+
     ImmutableList.Builder<Symbol> outputs = ImmutableList.builder();
-    outputs.addAll(groupingSets.getGroupingKeys());
+    outputs.addAll(getOutputGroupingKeys());
     hashSymbol.ifPresent(outputs::add);
     outputs.addAll(aggregations.keySet());
 
@@ -135,6 +172,27 @@ public class AggregationNode extends SingleChildProcessNode {
 
   public List<Symbol> getGroupingKeys() {
     return groupingSets.getGroupingKeys();
+  }
+
+  public Map<Symbol, Symbol> getGroupingKeysMapping() {
+    return groupingKeysMapping;
+  }
+
+  /**
+   * Output symbols of the grouping keys: the input grouping key itself unless it is materialized to
+   * a new symbol by {@link #groupingKeysMapping}.
+   */
+  public List<Symbol> getOutputGroupingKeys() {
+    List<Symbol> groupingKeys = groupingSets.getGroupingKeys();
+    if (groupingKeysMapping.isEmpty()) {
+      return groupingKeys;
+    }
+    ImmutableList.Builder<Symbol> builder =
+        ImmutableList.builderWithExpectedSize(groupingKeys.size());
+    for (Symbol groupingKey : groupingKeys) {
+      builder.add(groupingKeysMapping.getOrDefault(groupingKey, groupingKey));
+    }
+    return builder.build();
   }
 
   public GroupingSetDescriptor getGroupingSets() {
@@ -174,7 +232,15 @@ public class AggregationNode extends SingleChildProcessNode {
   @Override
   public PlanNode clone() {
     return new AggregationNode(
-        id, null, aggregations, groupingSets, preGroupedSymbols, step, hashSymbol, groupIdSymbol);
+        id,
+        null,
+        aggregations,
+        groupingSets,
+        preGroupedSymbols,
+        step,
+        hashSymbol,
+        groupIdSymbol,
+        groupingKeysMapping);
   }
 
   @Override
@@ -242,13 +308,20 @@ public class AggregationNode extends SingleChildProcessNode {
         && Objects.equals(groupingSets, that.groupingSets)
         && Objects.equals(step, that.step)
         && Objects.equals(hashSymbol, that.hashSymbol)
-        && Objects.equals(groupIdSymbol, that.groupIdSymbol);
+        && Objects.equals(groupIdSymbol, that.groupIdSymbol)
+        && Objects.equals(groupingKeysMapping, that.groupingKeysMapping);
   }
 
   @Override
   public int hashCode() {
     return Objects.hash(
-        super.hashCode(), aggregations, groupingSets, step, hashSymbol, groupIdSymbol);
+        super.hashCode(),
+        aggregations,
+        groupingSets,
+        step,
+        hashSymbol,
+        groupIdSymbol,
+        groupingKeysMapping);
   }
 
   @Override
@@ -274,6 +347,41 @@ public class AggregationNode extends SingleChildProcessNode {
     if (groupIdSymbol.isPresent()) {
       Symbol.serialize(groupIdSymbol.get(), byteBuffer);
     }
+    serializeGroupingKeysMapping(byteBuffer);
+  }
+
+  /**
+   * Leading int of the optional grouping key mapping extension ("GRKM", negative so it cannot be
+   * confused with the plan node id string length that follows). The extension is written only when
+   * a grouping key is materialized, so ordinary queries keep the pre-extension byte layout and stay
+   * readable by older nodes during a rolling upgrade; an older reader that does not know the
+   * extension can only see it for VARIANT queries, which it does not support anyway.
+   */
+  private static final int GROUPING_KEYS_MAPPING_MARKER = 0x80000000 | 0x47524B4D;
+
+  private void serializeGroupingKeysMapping(ByteBuffer byteBuffer) {
+    if (groupingKeysMapping.isEmpty()) {
+      return;
+    }
+    ReadWriteIOUtils.write(GROUPING_KEYS_MAPPING_MARKER, byteBuffer);
+    ReadWriteIOUtils.write(groupingKeysMapping.size(), byteBuffer);
+    groupingKeysMapping.forEach(
+        (inputKey, outputKey) -> {
+          Symbol.serialize(inputKey, byteBuffer);
+          Symbol.serialize(outputKey, byteBuffer);
+        });
+  }
+
+  private void serializeGroupingKeysMapping(DataOutputStream stream) throws IOException {
+    if (groupingKeysMapping.isEmpty()) {
+      return;
+    }
+    ReadWriteIOUtils.write(GROUPING_KEYS_MAPPING_MARKER, stream);
+    ReadWriteIOUtils.write(groupingKeysMapping.size(), stream);
+    for (Map.Entry<Symbol, Symbol> entry : groupingKeysMapping.entrySet()) {
+      Symbol.serialize(entry.getKey(), stream);
+      Symbol.serialize(entry.getValue(), stream);
+    }
   }
 
   @Override
@@ -298,6 +406,7 @@ public class AggregationNode extends SingleChildProcessNode {
     if (groupIdSymbol.isPresent()) {
       Symbol.serialize(groupIdSymbol.get(), stream);
     }
+    serializeGroupingKeysMapping(stream);
   }
 
   public static AggregationNode deserialize(ByteBuffer byteBuffer) {
@@ -321,6 +430,16 @@ public class AggregationNode extends SingleChildProcessNode {
     if (ReadWriteIOUtils.readBool(byteBuffer)) {
       groupIdSymbol = Optional.of(Symbol.deserialize(byteBuffer));
     }
+    Map<Symbol, Symbol> groupingKeysMapping = new HashMap<>();
+    int position = byteBuffer.position();
+    if (byteBuffer.remaining() >= Integer.BYTES
+        && byteBuffer.getInt(position) == GROUPING_KEYS_MAPPING_MARKER) {
+      byteBuffer.position(position + Integer.BYTES);
+      int keyCount = ReadWriteIOUtils.readInt(byteBuffer);
+      while (keyCount-- > 0) {
+        groupingKeysMapping.put(Symbol.deserialize(byteBuffer), Symbol.deserialize(byteBuffer));
+      }
+    }
     PlanNodeId planNodeId = PlanNodeId.deserialize(byteBuffer);
     return new AggregationNode(
         planNodeId,
@@ -330,7 +449,8 @@ public class AggregationNode extends SingleChildProcessNode {
         preGroupedSymbols,
         step,
         hashSymbol,
-        groupIdSymbol);
+        groupIdSymbol,
+        groupingKeysMapping);
   }
 
   @Override
@@ -341,8 +461,7 @@ public class AggregationNode extends SingleChildProcessNode {
   public boolean producesDistinctRows() {
     return aggregations.isEmpty()
         && !groupingSets.getGroupingKeys().isEmpty()
-        && outputs.size() == groupingSets.getGroupingKeys().size()
-        && outputs.containsAll(new HashSet<>(groupingSets.getGroupingKeys()));
+        && outputs.size() == groupingSets.getGroupingKeys().size();
   }
 
   public boolean isStreamable() {
@@ -711,6 +830,7 @@ public class AggregationNode extends SingleChildProcessNode {
     private Step step;
     private Optional<Symbol> hashSymbol;
     private Optional<Symbol> groupIdSymbol;
+    private Map<Symbol, Symbol> groupingKeysMapping;
 
     public Builder(AggregationNode node) {
       requireNonNull(node, QueryMessages.EXCEPTION_NODE_IS_NULL_C1479F4A);
@@ -722,6 +842,7 @@ public class AggregationNode extends SingleChildProcessNode {
       this.step = node.getStep();
       this.hashSymbol = node.getHashSymbol();
       this.groupIdSymbol = node.getGroupIdSymbol();
+      this.groupingKeysMapping = node.getGroupingKeysMapping();
     }
 
     public Builder setId(PlanNodeId id) {
@@ -743,6 +864,19 @@ public class AggregationNode extends SingleChildProcessNode {
     public Builder setGroupingSets(GroupingSetDescriptor groupingSets) {
       this.groupingSets =
           requireNonNull(groupingSets, QueryMessages.EXCEPTION_GROUPINGSETS_IS_NULL_8EE6D9BF);
+      // Keep only the materialized grouping keys that are still grouping keys; new grouping keys
+      // use the identity mapping. This keeps the sparse mapping valid when a rule rebuilds the
+      // grouping sets (e.g. correlated aggregation decorrelation).
+      if (!groupingKeysMapping.isEmpty()) {
+        Map<Symbol, Symbol> retainedMapping = new HashMap<>();
+        for (Symbol groupingKey : groupingSets.getGroupingKeys()) {
+          Symbol outputKey = groupingKeysMapping.get(groupingKey);
+          if (outputKey != null) {
+            retainedMapping.put(groupingKey, outputKey);
+          }
+        }
+        groupingKeysMapping = retainedMapping;
+      }
       return this;
     }
 
@@ -770,6 +904,13 @@ public class AggregationNode extends SingleChildProcessNode {
       return this;
     }
 
+    public Builder setGroupingKeysMapping(Map<Symbol, Symbol> groupingKeysMapping) {
+      this.groupingKeysMapping =
+          requireNonNull(
+              groupingKeysMapping, QueryMessages.EXCEPTION_GROUPINGKEYSMAPPING_IS_NULL_F65FFE60);
+      return this;
+    }
+
     public AggregationNode build() {
       return new AggregationNode(
           id,
@@ -779,7 +920,8 @@ public class AggregationNode extends SingleChildProcessNode {
           preGroupedSymbols,
           step,
           hashSymbol,
-          groupIdSymbol);
+          groupIdSymbol,
+          groupingKeysMapping);
     }
   }
 }

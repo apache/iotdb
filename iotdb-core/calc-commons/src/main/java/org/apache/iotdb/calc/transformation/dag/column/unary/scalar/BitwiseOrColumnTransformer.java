@@ -34,9 +34,13 @@ public class BitwiseOrColumnTransformer extends AbstractBitwiseColumnTransformer
   }
 
   @Override
-  protected void transform(Column column, ColumnBuilder columnBuilder, int i) {
-    long leftValue = column.getLong(i);
-    long currentValue = BitwiseUtils.bitwiseOrTransform(leftValue, rightValue);
-    columnBuilder.writeLong(currentValue);
+  protected void transform(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
+    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+      if ((selection == null || selection[i]) && !column.isNull(i)) {
+        columnBuilder.writeLong(BitwiseUtils.bitwiseOrTransform(column.getLong(i), rightValue));
+      } else {
+        columnBuilder.appendNull();
+      }
+    }
   }
 }

@@ -24,6 +24,7 @@ import org.apache.iotdb.calc.execution.operator.CommonOperatorContext;
 import org.apache.iotdb.calc.execution.operator.Operator;
 import org.apache.iotdb.calc.plan.planner.CommonOperatorUtils;
 import org.apache.iotdb.calc.plan.planner.memory.MemoryReservationManager;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
@@ -146,7 +147,8 @@ public class SimpleNestedLoopCrossJoinOperator extends AbstractOperator {
         if (cachedProbeBlock.getColumn(leftOutputSymbolIdx[i]).isNull(probeIndex)) {
           columnBuilder.appendNull();
         } else {
-          columnBuilder.write(cachedProbeBlock.getColumn(leftOutputSymbolIdx[i]), probeIndex);
+          ColumnWriteUtils.writeValue(
+              columnBuilder, cachedProbeBlock.getColumn(leftOutputSymbolIdx[i]), probeIndex);
         }
       }
     }
@@ -156,7 +158,8 @@ public class SimpleNestedLoopCrossJoinOperator extends AbstractOperator {
         if (buildBlock.getColumn(rightOutputSymbolIdx[i]).isNull(j)) {
           columnBuilder.appendNull();
         } else {
-          columnBuilder.write(buildBlock.getColumn(rightOutputSymbolIdx[i]), j);
+          ColumnWriteUtils.writeValue(
+              columnBuilder, buildBlock.getColumn(rightOutputSymbolIdx[i]), j);
         }
       }
     }

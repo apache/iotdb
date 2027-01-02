@@ -20,6 +20,7 @@
 package org.apache.iotdb.calc.utils.sort;
 
 import org.apache.iotdb.calc.i18n.CalcMessages;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.calc.utils.datastructure.SortKey;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -143,7 +144,8 @@ public abstract class DiskSpiller {
       if (sortKey.tsBlock.getColumn(i).isNull(sortKey.rowIndex)) {
         columnBuilders[i].appendNull();
       } else {
-        columnBuilders[i].write(sortKey.tsBlock.getColumn(i), sortKey.rowIndex);
+        ColumnWriteUtils.writeValue(
+            columnBuilders[i], sortKey.tsBlock.getColumn(i), sortKey.rowIndex);
       }
     }
   }

@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations;
 
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
+import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Assignments;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.DataOrganizationSpecification;
@@ -87,6 +88,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -132,6 +134,16 @@ public class UnaliasSymbolReferences implements PlanOptimizer {
   }
 
   /**
+   * Rewrites the plan replacing the output symbols of the given aggregation nodes (and all
+   * references to them above the node) with the mapped symbols.
+   */
+  PlanNode replaceSymbols(PlanNode plan, Map<PlanNodeId, Map<Symbol, Symbol>> replacementsByNode) {
+    Visitor visitor = new Visitor(metadata, SymbolMapper::symbolMapper, replacementsByNode);
+    PlanAndMappings result = plan.accept(visitor, UnaliasContext.empty());
+    return result.getRoot();
+  }
+
+  /**
    * Replace all symbols in the plan with new symbols. The returned plan has different output than
    * the original plan. Also, the order of symbols might change during symbol replacement. Symbols
    * in the list `fields` are replaced maintaining the order so they might be used to match original
@@ -153,13 +165,25 @@ public class UnaliasSymbolReferences implements PlanOptimizer {
   private static class Visitor implements PlanVisitor<PlanAndMappings, UnaliasContext> {
     private final Metadata metadata;
     private final Function<Map<Symbol, Symbol>, SymbolMapper> mapperProvider;
+    private final Map<PlanNodeId, Map<Symbol, Symbol>> replacementsByNode;
 
     public Visitor(Metadata metadata, Function<Map<Symbol, Symbol>, SymbolMapper> mapperProvider) {
+      this(metadata, mapperProvider, Collections.emptyMap());
+    }
+
+    public Visitor(
+        Metadata metadata,
+        Function<Map<Symbol, Symbol>, SymbolMapper> mapperProvider,
+        Map<PlanNodeId, Map<Symbol, Symbol>> replacementsByNode) {
       this.metadata =
           requireNonNull(metadata, DataNodeQueryMessages.EXCEPTION_METADATA_IS_NULL_6F8F9BA0);
       this.mapperProvider =
           requireNonNull(
               mapperProvider, DataNodeQueryMessages.EXCEPTION_MAPPERPROVIDER_IS_NULL_472725D5);
+      this.replacementsByNode =
+          requireNonNull(
+              replacementsByNode,
+              DataNodeQueryMessages.EXCEPTION_CORRELATIONMAPPING_IS_NULL_9D595C82);
     }
 
     private SymbolMapper symbolMapper(Map<Symbol, Symbol> mappings) {
@@ -179,9 +203,42 @@ public class UnaliasSymbolReferences implements PlanOptimizer {
       PlanAndMappings rewrittenSource = node.getChild().accept(this, context);
       Map<Symbol, Symbol> mapping = new HashMap<>(rewrittenSource.getMappings());
       SymbolMapper mapper = symbolMapper(mapping);
+      Map<Symbol, Symbol> replacements = replacementsByNode.get(node.getPlanNodeId());
+      if (replacements == null || replacements.isEmpty()) {
+        AggregationNode rewrittenAggregation = mapper.map(node, rewrittenSource.getRoot());
+        return new PlanAndMappings(rewrittenAggregation, mapping);
+      }
 
-      AggregationNode rewrittenAggregation = mapper.map(node, rewrittenSource.getRoot());
-
+      Map<Symbol, AggregationNode.Aggregation> aggregations = new LinkedHashMap<>();
+      node.getAggregations()
+          .forEach(
+              (symbol, aggregation) ->
+                  aggregations.put(mapper.map(symbol), mapper.map(aggregation)));
+      List<Symbol> groupingKeys = mapper.mapAndDistinct(node.getGroupingKeys());
+      Map<Symbol, Symbol> groupingKeysMapping = new LinkedHashMap<>();
+      for (Symbol key : node.getGroupingKeys()) {
+        Symbol mappedKey = mapper.map(key);
+        Symbol existingOutputKey = node.getGroupingKeysMapping().get(key);
+        Symbol mappedOutputKey = mapper.map(existingOutputKey == null ? key : existingOutputKey);
+        Symbol outputKey =
+            replacements.getOrDefault(key, replacements.getOrDefault(mappedKey, mappedOutputKey));
+        if (!outputKey.equals(mappedKey)) {
+          groupingKeysMapping.put(mappedKey, outputKey);
+        }
+      }
+      AggregationNode rewrittenAggregation =
+          new AggregationNode(
+              node.getPlanNodeId(),
+              rewrittenSource.getRoot(),
+              aggregations,
+              AggregationNode.groupingSets(
+                  groupingKeys, node.getGroupingSetCount(), node.getGlobalGroupingSets()),
+              mapper.map(node.getPreGroupedSymbols()),
+              node.getStep(),
+              node.getHashSymbol().map(mapper::map),
+              node.getGroupIdSymbol().map(mapper::map),
+              groupingKeysMapping);
+      replacements.forEach(mapping::put);
       return new PlanAndMappings(rewrittenAggregation, mapping);
     }
 
@@ -244,6 +301,7 @@ public class UnaliasSymbolReferences implements PlanOptimizer {
               newAssignments,
               node.getDeviceEntries(),
               node.getTagAndAttributeIndexMap(),
+              node.getVariantColumnsIndexMap(),
               node.getScanOrder(),
               node.getTimePredicate().orElse(null),
               node.getPushDownPredicate(),

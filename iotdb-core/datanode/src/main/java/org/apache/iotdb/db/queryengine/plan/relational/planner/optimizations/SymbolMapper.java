@@ -163,6 +163,10 @@ public class SymbolMapper {
       aggregations.put(map(entry.getKey()), map(entry.getValue()));
     }
 
+    ImmutableMap.Builder<Symbol, Symbol> groupingKeysMapping = ImmutableMap.builder();
+    node.getGroupingKeysMapping()
+        .forEach((inputKey, outputKey) -> groupingKeysMapping.put(map(inputKey), map(outputKey)));
+
     return new AggregationNode(
         newNodeId,
         source,
@@ -174,7 +178,8 @@ public class SymbolMapper {
         ImmutableList.of(),
         node.getStep(),
         node.getHashSymbol().map(this::map),
-        node.getGroupIdSymbol().map(this::map));
+        node.getGroupIdSymbol().map(this::map),
+        groupingKeysMapping.buildOrThrow());
   }
 
   public AggregationNode.Aggregation map(AggregationNode.Aggregation aggregation) {

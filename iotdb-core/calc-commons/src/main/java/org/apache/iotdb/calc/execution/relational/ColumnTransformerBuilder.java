@@ -245,6 +245,7 @@ import static org.apache.tsfile.read.common.type.FloatType.FLOAT;
 import static org.apache.tsfile.read.common.type.IntType.INT32;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.StringType.STRING;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 public class ColumnTransformerBuilder
     implements CommonQueryAstVisitor<ColumnTransformer, ColumnTransformerBuilder.Context> {
@@ -324,7 +325,15 @@ public class ColumnTransformerBuilder
   public ColumnTransformer visitArithmeticUnary(ArithmeticUnaryExpression node, Context context) {
     switch (node.getSign()) {
       case PLUS:
-        return process(node.getValue(), context);
+        ColumnTransformer child = process(node.getValue(), context);
+        if (node.getValue() instanceof SymbolReference reference
+            && context.typeProvider.isVariantColumnSymbol(Symbol.from(reference))) {
+          // keep the numeric values as the refined type instead of passing the variant column
+          // through with per-row types
+          return new CastFunctionColumnTransformer(
+              child.getType(), child, context.sessionInfo.getZoneId());
+        }
+        return child;
       case MINUS:
         if (!context.cache.containsKey(node)) {
           if (context.hasSeen.containsKey(node)) {
@@ -1487,7 +1496,9 @@ public class ColumnTransformerBuilder
       if (TableUDFUtils.isScalarFunction(functionName)) {
         ScalarFunction scalarFunction = TableUDFUtils.getScalarFunction(functionName);
         List<ColumnTransformer> childrenColumnTransformer =
-            children.stream().map(child -> process(child, context)).collect(Collectors.toList());
+            children.stream()
+                .map(child -> processUdfArgument(child, context))
+                .collect(Collectors.toList());
         FunctionArguments parameters =
             new FunctionArguments(
                 childrenColumnTransformer.stream()
@@ -1506,6 +1517,25 @@ public class ColumnTransformerBuilder
             CalcMessages.EXCEPTION_UNKNOWN_FUNCTION_ARG_NODE_ARG_927DA6A7,
             functionName,
             CommonDescriptor.getInstance().getConfig().getNodeId()));
+  }
+
+  /**
+   * Keep a physical VARIANT column dynamic at the UDF boundary. Built-in operators may use the
+   * refined superType, but a UDF must receive Type.VARIANT and inspect each row itself.
+   */
+  private ColumnTransformer processUdfArgument(Expression expression, Context context) {
+    if (expression instanceof SymbolReference reference) {
+      Symbol symbol = Symbol.from(reference);
+      if (context.typeProvider.isVariantColumnSymbol(symbol)) {
+        int valueIdx = context.inputLocations.get(symbol).get(0).getValueColumnIndex();
+        if (valueIdx >= 0) {
+          IdentityColumnTransformer transformer = new IdentityColumnTransformer(VARIANT, valueIdx);
+          context.leafList.add(transformer);
+          return transformer;
+        }
+      }
+    }
+    return process(expression, context);
   }
 
   @Override

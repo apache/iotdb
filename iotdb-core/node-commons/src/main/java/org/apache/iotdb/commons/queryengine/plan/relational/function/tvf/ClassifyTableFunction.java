@@ -148,6 +148,9 @@ public class ClassifyTableFunction implements TableFunction {
     ALLOWED_INPUT_TYPES.add(Type.INT64);
     ALLOWED_INPUT_TYPES.add(Type.FLOAT);
     ALLOWED_INPUT_TYPES.add(Type.DOUBLE);
+    // VARIANT is accepted as a placeholder at analyze time; the FE refiner re-runs the analysis
+    // with the column superType once it is known
+    ALLOWED_INPUT_TYPES.add(Type.VARIANT);
   }
 
   @Override

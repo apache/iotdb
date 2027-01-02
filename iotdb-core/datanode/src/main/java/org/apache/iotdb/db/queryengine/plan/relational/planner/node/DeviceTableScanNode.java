@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeType;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.TableScanNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummary;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanVisitor;
@@ -63,6 +64,15 @@ public class DeviceTableScanNode extends TableScanNode {
   // `tagAndAttributeIndexMap` will
   // be `tag1: 0, tag2: 1, attribute1: 0, attribute2: 1`.
   protected Map<Symbol, Integer> tagAndAttributeIndexMap;
+
+  // Indicates the respective index order of VARIANT columns in DeviceEntry (the position of the
+  // column in VariantAlignedDeviceEntry.variantColumnTypes). Filled when the schema is fetched,
+  // symmetric to tagAndAttributeIndexMap.
+  protected Map<Symbol, Integer> variantColumnsIndexMap = new HashMap<>();
+
+  // VARIANT column type summaries, accumulated by fetchSchema; empty when no VARIANT column.
+  // FE-only: consumed by logical optimizers on the coordinator and not serialized downstream.
+  protected transient List<VariantColumnSummary> variantColumnSummaries = List.of();
 
   // The order to traverse the data.
   // Currently, we only support TIMESTAMP_ASC and TIMESTAMP_DESC here.
@@ -116,6 +126,38 @@ public class DeviceTableScanNode extends TableScanNode {
       long pushDownOffset,
       boolean pushLimitToEachDevice,
       boolean containsNonAlignedDevice) {
+    this(
+        id,
+        qualifiedObjectName,
+        outputSymbols,
+        assignments,
+        deviceEntries,
+        tagAndAttributeIndexMap,
+        new HashMap<>(),
+        scanOrder,
+        timePredicate,
+        pushDownPredicate,
+        pushDownLimit,
+        pushDownOffset,
+        pushLimitToEachDevice,
+        containsNonAlignedDevice);
+  }
+
+  public DeviceTableScanNode(
+      PlanNodeId id,
+      QualifiedObjectName qualifiedObjectName,
+      List<Symbol> outputSymbols,
+      Map<Symbol, ColumnSchema> assignments,
+      List<DeviceEntry> deviceEntries,
+      Map<Symbol, Integer> tagAndAttributeIndexMap,
+      Map<Symbol, Integer> variantColumnsIndexMap,
+      Ordering scanOrder,
+      Expression timePredicate,
+      Expression pushDownPredicate,
+      long pushDownLimit,
+      long pushDownOffset,
+      boolean pushLimitToEachDevice,
+      boolean containsNonAlignedDevice) {
     super(
         id,
         qualifiedObjectName,
@@ -126,6 +168,7 @@ public class DeviceTableScanNode extends TableScanNode {
         pushDownOffset);
     this.deviceEntries = deviceEntries;
     this.tagAndAttributeIndexMap = tagAndAttributeIndexMap;
+    this.variantColumnsIndexMap = variantColumnsIndexMap;
     this.scanOrder = scanOrder;
     this.timePredicate = timePredicate;
     this.pushDownPredicate = pushDownPredicate;
@@ -148,6 +191,7 @@ public class DeviceTableScanNode extends TableScanNode {
             assignments,
             deviceEntries,
             tagAndAttributeIndexMap,
+            variantColumnsIndexMap,
             scanOrder,
             timePredicate,
             pushDownPredicate,
@@ -177,6 +221,12 @@ public class DeviceTableScanNode extends TableScanNode {
 
     ReadWriteIOUtils.write(node.tagAndAttributeIndexMap.size(), byteBuffer);
     for (Map.Entry<Symbol, Integer> entry : node.tagAndAttributeIndexMap.entrySet()) {
+      Symbol.serialize(entry.getKey(), byteBuffer);
+      ReadWriteIOUtils.write(entry.getValue(), byteBuffer);
+    }
+
+    ReadWriteIOUtils.write(node.variantColumnsIndexMap.size(), byteBuffer);
+    for (Map.Entry<Symbol, Integer> entry : node.variantColumnsIndexMap.entrySet()) {
       Symbol.serialize(entry.getKey(), byteBuffer);
       ReadWriteIOUtils.write(entry.getValue(), byteBuffer);
     }
@@ -212,6 +262,12 @@ public class DeviceTableScanNode extends TableScanNode {
 
     ReadWriteIOUtils.write(node.tagAndAttributeIndexMap.size(), stream);
     for (Map.Entry<Symbol, Integer> entry : node.tagAndAttributeIndexMap.entrySet()) {
+      Symbol.serialize(entry.getKey(), stream);
+      ReadWriteIOUtils.write(entry.getValue(), stream);
+    }
+
+    ReadWriteIOUtils.write(node.variantColumnsIndexMap.size(), stream);
+    for (Map.Entry<Symbol, Integer> entry : node.variantColumnsIndexMap.entrySet()) {
       Symbol.serialize(entry.getKey(), stream);
       ReadWriteIOUtils.write(entry.getValue(), stream);
     }
@@ -254,6 +310,14 @@ public class DeviceTableScanNode extends TableScanNode {
           Symbol.deserialize(byteBuffer), ReadWriteIOUtils.readInt(byteBuffer));
     }
     node.tagAndAttributeIndexMap = tagAndAttributeIndexMap;
+
+    size = ReadWriteIOUtils.readInt(byteBuffer);
+    Map<Symbol, Integer> variantColumnsIndexMap = new HashMap<>(size);
+    while (size-- > 0) {
+      variantColumnsIndexMap.put(
+          Symbol.deserialize(byteBuffer), ReadWriteIOUtils.readInt(byteBuffer));
+    }
+    node.variantColumnsIndexMap = variantColumnsIndexMap;
 
     node.scanOrder = Ordering.values()[ReadWriteIOUtils.readInt(byteBuffer)];
 
@@ -339,6 +403,18 @@ public class DeviceTableScanNode extends TableScanNode {
 
   public Map<Symbol, Integer> getTagAndAttributeIndexMap() {
     return this.tagAndAttributeIndexMap;
+  }
+
+  public Map<Symbol, Integer> getVariantColumnsIndexMap() {
+    return this.variantColumnsIndexMap;
+  }
+
+  public List<VariantColumnSummary> getVariantColumnSummaries() {
+    return variantColumnSummaries;
+  }
+
+  public void setVariantColumnSummaries(List<VariantColumnSummary> variantColumnSummaries) {
+    this.variantColumnSummaries = variantColumnSummaries;
   }
 
   public void setScanOrder(Ordering scanOrder) {

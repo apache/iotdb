@@ -21,6 +21,8 @@ package org.apache.iotdb.rpc;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
+import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.UnknownType;
 import org.apache.tsfile.utils.Binary;
@@ -189,6 +191,72 @@ public class IoTDBJDBCDataSetTest {
         TypeServices.RPC_STRING_READER_SERVICE
             .call(UnknownType.UNKNOWN)
             .read(UnknownType.UNKNOWN, null, 0, "long", "ms", ZoneId.of("UTC")));
+  }
+
+  @Test
+  public void testRpcVariantReadersDispatchToRowType() {
+    // rows: INT32 8, TEXT 'abcdefgh', INT64 42, DOUBLE 1.5, TIMESTAMP 1234567, DATE 20240801
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 6);
+    builder.writeInt(8);
+    builder.writeBinary(TSDataType.TEXT, new Binary("abcdefgh", TSFileConfig.STRING_CHARSET));
+    builder.writeLong(42L);
+    builder.writeDouble(1.5);
+    builder.writeLong(TSDataType.TIMESTAMP, 1_234_567L);
+    builder.writeInt(TSDataType.DATE, 20240801);
+    Column variant = builder.build();
+    Type variantType = Type.fromTsDataType(TSDataType.VARIANT);
+
+    // INT32 row returns the raw typed value, not a decoded OBJECT file reference
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(TSDataType.INT32, 8),
+        readRpcObjectAt(variantType, variant, 0, 1_000));
+    Assert.assertEquals("8", readRpcStringAt(variantType, variant, 0));
+    // TEXT row returns the raw typed value, not parsed as an OBJECT header
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(
+            TSDataType.TEXT, new Binary("abcdefgh", TSFileConfig.STRING_CHARSET)),
+        readRpcObjectAt(variantType, variant, 1, 1_000));
+    Assert.assertEquals("abcdefgh", readRpcStringAt(variantType, variant, 1));
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(TSDataType.INT64, 42L),
+        readRpcObjectAt(variantType, variant, 2, 1_000));
+    Assert.assertEquals("42", readRpcStringAt(variantType, variant, 2));
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(TSDataType.DOUBLE, 1.5),
+        readRpcObjectAt(variantType, variant, 3, 1_000));
+    Assert.assertEquals("1.5", readRpcStringAt(variantType, variant, 3));
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(TSDataType.TIMESTAMP, 1_234_567L),
+        readRpcObjectAt(variantType, variant, 4, 1_000_000));
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(TSDataType.DATE, 20240801),
+        readRpcObjectAt(variantType, variant, 5, 1_000));
+    Assert.assertEquals(DateUtils.formatDate(20240801), readRpcStringAt(variantType, variant, 5));
+  }
+
+  @Test
+  public void testRpcVariantReadersSupportRleWrappedColumn() {
+    // FILL METHOD CONSTANT produces a RunLengthEncodedColumn wrapping a single-row VariantColumn
+    Column single = new VariantColumnBuilder(null, 1).writeInt(8).build();
+    Column wrapped = new RunLengthEncodedColumn(single, 3);
+    Type variantType = Type.fromTsDataType(TSDataType.VARIANT);
+
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(TSDataType.INT32, 8),
+        readRpcObjectAt(variantType, wrapped, 2, 1_000));
+    Assert.assertEquals("8", readRpcStringAt(variantType, wrapped, 2));
+  }
+
+  private static Object readRpcObjectAt(Type type, Column column, int position, int timeFactor) {
+    return TypeServices.RPC_OBJECT_READER_SERVICE
+        .call(type)
+        .read(type, column, position, timeFactor);
+  }
+
+  private static String readRpcStringAt(Type type, Column column, int position) {
+    return TypeServices.RPC_STRING_READER_SERVICE
+        .call(type)
+        .read(type, column, position, "long", "ms", ZoneId.of("UTC"));
   }
 
   private static Object readRpcObject(Type type, Column column, int timeFactor) {

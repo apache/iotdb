@@ -64,6 +64,10 @@ public class ColumnHeader implements Accountable {
     return dataType;
   }
 
+  public ColumnHeader withDataType(TSDataType newDataType) {
+    return new ColumnHeader(columnName, newDataType, alias);
+  }
+
   public boolean hasAlias() {
     return alias != null && !alias.isEmpty();
   }

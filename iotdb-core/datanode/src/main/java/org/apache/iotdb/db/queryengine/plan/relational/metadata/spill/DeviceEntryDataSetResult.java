@@ -19,17 +19,31 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.spill;
 
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummary;
+
+import java.util.List;
+
 public final class DeviceEntryDataSetResult {
 
   private final String database;
   private final DeviceEntryDataSet dataSet;
   private final boolean containsNonAlignedDevice;
+  private final List<VariantColumnSummary> variantColumnSummaries;
 
   public DeviceEntryDataSetResult(
       String database, DeviceEntryDataSet dataSet, boolean containsNonAlignedDevice) {
+    this(database, dataSet, containsNonAlignedDevice, List.of());
+  }
+
+  public DeviceEntryDataSetResult(
+      String database,
+      DeviceEntryDataSet dataSet,
+      boolean containsNonAlignedDevice,
+      List<VariantColumnSummary> variantColumnSummaries) {
     this.database = database;
     this.dataSet = dataSet;
     this.containsNonAlignedDevice = containsNonAlignedDevice;
+    this.variantColumnSummaries = variantColumnSummaries;
   }
 
   public String getDatabase() {
@@ -42,5 +56,9 @@ public final class DeviceEntryDataSetResult {
 
   public boolean containsNonAlignedDevice() {
     return containsNonAlignedDevice;
+  }
+
+  public List<VariantColumnSummary> getVariantColumnSummaries() {
+    return variantColumnSummaries;
   }
 }

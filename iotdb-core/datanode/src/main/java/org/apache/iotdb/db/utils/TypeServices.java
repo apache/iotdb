@@ -107,6 +107,7 @@ import org.apache.tsfile.read.common.Field;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.read.common.block.column.BinaryColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.read.common.type.VariantType;
 import org.apache.tsfile.read.common.type.service.TypeService;
 import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.read.reader.series.PaginationController;
@@ -2226,7 +2227,11 @@ public class TypeServices {
               case TEXT, BLOB, STRING, OBJECT ->
                   (builder, values, index, floatPrecision, encoding) ->
                       builder.writeBinary(((Binary[]) values)[index]);
-              case ROW, VARIANT, UNKNOWN, VECTOR ->
+              case VARIANT ->
+                  (builder, values, index, floatPrecision, encoding) ->
+                      builder.writeTsPrimitiveType(
+                          VariantType.toTsPrimitiveType((VariantArray) values, index));
+              case ROW, UNKNOWN, VECTOR ->
                   throw new UnSupportedDataTypeException(
                           DataNodeQueryMessages.UNSUPPORTED_DATA_TYPE_2 + type.getTypeEnum())
                       .setChecked(true);

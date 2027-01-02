@@ -33,4 +33,12 @@ public interface ITableTypeProvider {
   void putTableModelType(Symbol symbol, Type type);
 
   Map<Symbol, Type> allTableModelTypes();
+
+  /**
+   * Whether the symbol's physical column is a variant column (row-level types preserved), even
+   * though its declared type may be the refined superType.
+   */
+  default boolean isVariantColumnSymbol(Symbol symbol) {
+    return false;
+  }
 }

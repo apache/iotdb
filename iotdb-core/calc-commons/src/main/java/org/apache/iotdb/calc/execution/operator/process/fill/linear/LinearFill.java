@@ -131,7 +131,7 @@ public abstract class LinearFill implements ILinearFill {
         }
       }
       return createFilledValueColumn(
-          factors, hasNull ? Optional.empty() : Optional.of(valueIsNull));
+          factors, hasNull ? Optional.of(valueIsNull) : Optional.empty());
     }
   }
 

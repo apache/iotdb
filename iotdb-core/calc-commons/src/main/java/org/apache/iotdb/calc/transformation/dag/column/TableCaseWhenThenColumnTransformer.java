@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.calc.transformation.dag.column;
 
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
+
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
@@ -38,6 +40,6 @@ public class TableCaseWhenThenColumnTransformer extends AbstractCaseWhenThenColu
   @Override
   protected void writeToColumnBuilder(
       Type thenColumnType, Column column, int index, ColumnBuilder builder) {
-    builder.write(column, index);
+    ColumnWriteUtils.writeValue(builder, column, index);
   }
 }

@@ -49,6 +49,7 @@ import static org.apache.iotdb.db.storageengine.rescon.memory.PrimitiveArrayMana
 public abstract class MultiAlignedTVListIterator extends MemPointIterator
     implements AlignedPointReader {
   protected List<TSDataType> tsDataTypeList;
+  protected List<TSDataType> logicalDataTypes;
   protected List<Integer> columnIndexList;
   protected List<AlignedTVList.AlignedTVListIterator> alignedTvListIterators;
   protected int floatPrecision;
@@ -211,8 +212,20 @@ public abstract class MultiAlignedTVListIterator extends MemPointIterator
   }
 
   @Override
+  public void setLogicalDataTypes(List<TSDataType> logicalDataTypes) {
+    this.logicalDataTypes = logicalDataTypes;
+  }
+
+  private TsBlockBuilder newTsBlockBuilder(int expectedEntries) {
+    return logicalDataTypes == null
+        ? new TsBlockBuilder(expectedEntries, tsDataTypeList)
+        : new TsBlockBuilder(expectedEntries, logicalDataTypes, tsDataTypeList);
+  }
+
+  @Override
   public TsBlock nextBatch() {
-    TsBlockBuilder builder = new TsBlockBuilder(maxNumberOfPointsInPage, tsDataTypeList);
+    List<TSDataType> logicalTypes = logicalDataTypes != null ? logicalDataTypes : tsDataTypeList;
+    TsBlockBuilder builder = newTsBlockBuilder(maxNumberOfPointsInPage);
     // Time column
     TimeColumnBuilder timeBuilder = builder.getTimeColumnBuilder();
 
@@ -248,10 +261,12 @@ public abstract class MultiAlignedTVListIterator extends MemPointIterator
         }
 
         TSDataType sourceDataType = alignedTVList.dataTypes.get(validColumnIndex);
-        TSDataType targetDataType = tsDataTypeList.get(columnIndex);
-        if (sourceDataType == targetDataType) {
+        TSDataType targetDataType = logicalTypes.get(columnIndex);
+        // A VARIANT target is built from the column's actual type array; the VariantColumnBuilder
+        // tags each value with the actual type.
+        if (targetDataType == TSDataType.VARIANT || sourceDataType == targetDataType) {
           TypeServices.StorageEngine.ARRAY_VALUE_COLUMN_WRITER_SERVICE
-              .call(Type.fromTsDataType(targetDataType))
+              .call(Type.fromTsDataType(sourceDataType))
               .write(
                   valueBuilder,
                   alignedTVList.values.get(validColumnIndex).get(valueIndex / ARRAY_SIZE),
@@ -278,8 +293,7 @@ public abstract class MultiAlignedTVListIterator extends MemPointIterator
       tsBlock =
           TsBlockUtil.applyFilterAndLimitOffsetToTsBlock(
               tsBlock,
-              new TsBlockBuilder(
-                  Math.min(maxNumberOfPointsInPage, tsBlock.getPositionCount()), tsDataTypeList),
+              newTsBlockBuilder(Math.min(maxNumberOfPointsInPage, tsBlock.getPositionCount())),
               pushDownFilter,
               paginationController,
               filterRowsRecorder);

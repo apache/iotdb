@@ -281,6 +281,8 @@ public class ${className} extends BinaryColumnTransformer {
 <#--assign resultType-->
 <#if first.dataType == "double" || second.dataType == "double">
   <#assign resultType = "double" />
+<#elseif (first.dataType == "long" && second.dataType == "float") || (first.dataType == "float" && second.dataType == "long")>
+  <#assign resultType = "double" />
 <#elseif first.dataType == "float" || second.dataType == "float">
   <#assign resultType = "float" />
 <#elseif first.dataType == "long" || second.dataType == "long">
@@ -407,6 +409,9 @@ public class ${className} extends BinaryColumnTransformer {
     }
     <#break>
     </#switch>
+    <#elseif resultType == "double" && (first.dataType == "float" || second.dataType == "float")>
+    <#-- float cannot hold every long value, so promote both operands before the operation -->
+    return (double) left ${operator.symbol} (double) right;
     <#else>
     return left ${operator.symbol} right;
     </#if>

@@ -90,6 +90,7 @@ import static org.apache.tsfile.read.common.type.FloatType.FLOAT;
 import static org.apache.tsfile.read.common.type.IntType.INT32;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 public class IrExpressionInterpreter {
 
@@ -535,6 +536,11 @@ public class IrExpressionInterpreter {
         Expression valueExpression = toExpression(value, type(node.getValue()));
         switch (node.getSign()) {
           case PLUS:
+            // keep unary plus on a VARIANT placeholder so VariantTypeRefiner can enforce the
+            // numeric constraint once the column superType is known
+            if (VARIANT.equals(type(node.getValue()))) {
+              return new ArithmeticUnaryExpression(PLUS, valueExpression);
+            }
             return valueExpression;
           case MINUS:
             if (valueExpression instanceof ArithmeticUnaryExpression

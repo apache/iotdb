@@ -23,6 +23,7 @@ import org.apache.iotdb.ainode.rpc.thrift.TInferenceReq;
 import org.apache.iotdb.ainode.rpc.thrift.TInferenceResp;
 import org.apache.iotdb.calc.execution.operator.Operator;
 import org.apache.iotdb.calc.execution.operator.process.ProcessOperator;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
@@ -238,7 +239,8 @@ public class InferenceOperator implements ProcessOperator {
                 inputTsBlock.getValueColumnCount()));
       }
       for (int columnIndex = 0; columnIndex < inputTsBlock.getValueColumnCount(); columnIndex++) {
-        columnBuilders[columnIndexes[columnIndex]].write(inputTsBlock.getColumn(columnIndex), i);
+        ColumnWriteUtils.writeValue(
+            columnBuilders[columnIndexes[columnIndex]], inputTsBlock.getColumn(columnIndex), i);
       }
       inputTsBlockBuilder.declarePosition();
     }

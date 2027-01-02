@@ -712,12 +712,16 @@ public class SeriesScanUtil implements Accountable {
           chunkMetaData, (MemChunkLoader) chunkLoader, timestampInFileName);
       return;
     }
+    List<TSDataType> dataTypes = getTsDataTypeList();
+    List<TSDataType> actualDataTypes = getActualDataTypes();
     List<IPageReader> pageReaderList =
         FileLoaderUtils.loadPageReaderList(
-            chunkMetaData, scanOptions.getGlobalTimeFilter(), getTsDataTypeList(), context);
+            chunkMetaData, scanOptions.getGlobalTimeFilter(), dataTypes, context);
 
-    // init TsBlockBuilder for each page reader
-    pageReaderList.forEach(p -> p.initTsBlockBuilder(getTsDataTypeList()));
+    // init TsBlockBuilder for each page reader; without VARIANT columns a column's actual type is
+    // its logical type
+    List<TSDataType> actualTypes = actualDataTypes != null ? actualDataTypes : dataTypes;
+    pageReaderList.forEach(p -> p.initTsBlockBuilder(dataTypes, actualTypes));
 
     if (chunkMetaData.isSeq()) {
       if (orderUtils.getAscending()) {
@@ -980,16 +984,13 @@ public class SeriesScanUtil implements Accountable {
     if (this.context.isVerbose()) {
       return TsBlockUtil.applyFilterAndLimitOffsetToTsBlock(
           tsBlock,
-          new TsBlockBuilder(getTsDataTypeList()),
+          newTsBlockBuilder(),
           scanOptions.getPushDownFilter(),
           paginationController,
           this.context.getQueryStatistics()::addFilteredRowsOfRowLevel);
     }
     return TsBlockUtil.applyFilterAndLimitOffsetToTsBlock(
-        tsBlock,
-        new TsBlockBuilder(getTsDataTypeList()),
-        scanOptions.getPushDownFilter(),
-        paginationController);
+        tsBlock, newTsBlockBuilder(), scanOptions.getPushDownFilter(), paginationController);
   }
 
   private TsBlock applyRuntimeFilterToTsBlock(TsBlock tsBlock) {
@@ -1116,7 +1117,7 @@ public class SeriesScanUtil implements Accountable {
         // may has overlapped data
         if (mergeReader.hasNextTimeValuePair()) {
 
-          TsBlockBuilder builder = new TsBlockBuilder(getTsDataTypeList());
+          TsBlockBuilder builder = newTsBlockBuilder();
           long currentPageEndPointTime =
               orderUtils.getAscending()
                   ? Math.max(mergeReader.getCurrentReadStopTime(), initialEndPointTime)
@@ -1566,7 +1567,7 @@ public class SeriesScanUtil implements Accountable {
         loadTimeSeriesMetadata(orderUtils.getNextSeqFileResource(true), true);
     checkFragmentInstanceState();
     // skip if data type is mismatched which may be caused by delete
-    if (timeseriesMetadata != null && timeseriesMetadata.typeMatch(getTsDataTypeList())) {
+    if (timeseriesMetadata != null && timeseriesMetadata.typeMatch(getTypeMatchTypes())) {
       timeseriesMetadata.setSeq(true);
       seqTimeSeriesMetadata.add(timeseriesMetadata);
       return Optional.of(timeseriesMetadata);
@@ -1581,7 +1582,7 @@ public class SeriesScanUtil implements Accountable {
         loadTimeSeriesMetadata(orderUtils.getNextUnseqFileResource(true), false);
     checkFragmentInstanceState();
     // skip if data type is mismatched which may be caused by delete
-    if (timeseriesMetadata != null && timeseriesMetadata.typeMatch(getTsDataTypeList())) {
+    if (timeseriesMetadata != null && timeseriesMetadata.typeMatch(getTypeMatchTypes())) {
       timeseriesMetadata.setSeq(false);
       unSeqTimeSeriesMetadata.add(timeseriesMetadata);
       return Optional.of(timeseriesMetadata);
@@ -1624,6 +1625,32 @@ public class SeriesScanUtil implements Accountable {
 
   public List<TSDataType> getTsDataTypeList() {
     return Collections.singletonList(dataType);
+  }
+
+  /**
+   * Actual types aligned with {@link #getTsDataTypeList()}, or null without VARIANT columns. The
+   * logical type of a VARIANT column is VARIANT while its actual type is the real data type the
+   * device binds to it, e.g. DATE (whose physical storage type is INT32).
+   */
+  public List<TSDataType> getActualDataTypes() {
+    return null;
+  }
+
+  private TsBlockBuilder newTsBlockBuilder() {
+    List<TSDataType> actualDataTypes = getActualDataTypes();
+    return actualDataTypes != null
+        ? new TsBlockBuilder(getTsDataTypeList(), actualDataTypes)
+        : new TsBlockBuilder(getTsDataTypeList());
+  }
+
+  /**
+   * Types used to check whether a file's stored columns match this scan. The columns of a VARIANT
+   * column are stored with the device's actual type while the scan's logical type is VARIANT, so
+   * VARIANT scans compare against the actual types.
+   */
+  private List<TSDataType> getTypeMatchTypes() {
+    List<TSDataType> actualDataTypes = getActualDataTypes();
+    return actualDataTypes != null ? actualDataTypes : getTsDataTypeList();
   }
 
   protected IPointReader getPointReader(TsBlock tsBlock) {
