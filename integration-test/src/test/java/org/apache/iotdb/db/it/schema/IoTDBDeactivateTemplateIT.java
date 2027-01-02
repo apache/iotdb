@@ -224,6 +224,7 @@ public class IoTDBDeactivateTemplateIT extends AbstractSchemaIT {
   public void deactivateNoneUsageTemplateTest() throws Exception {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
+      statement.execute("DEACTIVATE DEVICE TEMPLATE IF EXISTS absent_template FROM root.sg5.d1");
       try {
         statement.execute("DEACTIVATE DEVICE TEMPLATE t1 FROM root.sg5.d1");
         Assert.fail();
@@ -233,6 +234,7 @@ public class IoTDBDeactivateTemplateIT extends AbstractSchemaIT {
                 + ": Device Template t1 is not set on any prefix path of [root.sg5.d1]",
             e.getMessage());
       }
+      statement.execute("DEACTIVATE DEVICE TEMPLATE IF EXISTS t1 FROM root.sg5.d1");
 
       statement.execute("CREATE DATABASE root.sg5");
       statement.execute("SET DEVICE TEMPLATE t1 TO root.sg5 ");
@@ -245,6 +247,7 @@ public class IoTDBDeactivateTemplateIT extends AbstractSchemaIT {
                 + ": Target Device Template is not activated on any path matched by given path pattern",
             e.getMessage());
       }
+      statement.execute("DEACTIVATE DEVICE TEMPLATE IF EXISTS t1 FROM root.sg5.d1");
     }
   }
 
@@ -252,7 +255,17 @@ public class IoTDBDeactivateTemplateIT extends AbstractSchemaIT {
   public void multiSyntaxTest() throws Exception {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
-      statement.execute("DELETE TIMESERIES OF DEVICE TEMPLATE t1 FROM root.sg1.d1");
+      statement.execute("DELETE TIMESERIES OF DEVICE TEMPLATE IF EXISTS t1 FROM root.sg1.d1");
+      SQLException templateNotActivated =
+          Assert.assertThrows(
+              SQLException.class,
+              () -> statement.execute("DROP TIMESERIES OF DEVICE TEMPLATE t1 FROM root.sg1.d1"));
+      Assert.assertTrue(
+          templateNotActivated.getMessage(),
+          templateNotActivated
+              .getMessage()
+              .startsWith(TSStatusCode.TEMPLATE_NOT_ACTIVATED.getStatusCode() + ":"));
+      statement.execute("DROP TIMESERIES OF DEVICE TEMPLATE IF EXISTS t1 FROM root.sg1.d1");
       try (ResultSet resultSet = statement.executeQuery("SELECT * FROM root.sg1.*")) {
         ResultSetMetaData resultSetMetaData = resultSet.getMetaData();
         Assert.assertEquals(1, resultSetMetaData.getColumnCount());

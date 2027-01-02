@@ -303,6 +303,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.CreateTriggerStat
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DatabaseSchemaStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DeleteDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DeleteTimeSeriesStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.DropContinuousQueryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.GetRegionIdStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.GetSeriesSlotListStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.GetTimeSlotListStatement;
@@ -2315,7 +2316,11 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         // Keep waiting until task ends
       } while (TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode() == tsStatus.getCode());
 
-      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
+      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()
+          && !(deactivateTemplateStatement.hasIfExistsCondition()
+              && (tsStatus.getCode() == TSStatusCode.TEMPLATE_NOT_SET.getStatusCode()
+                  || tsStatus.getCode() == TSStatusCode.TEMPLATE_NOT_ACTIVATED.getStatusCode()
+                  || tsStatus.getCode() == TSStatusCode.UNDEFINED_TEMPLATE.getStatusCode()))) {
         future.setException(new IoTDBException(tsStatus));
       } else {
         future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
@@ -2336,7 +2341,9 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final TSStatus tsStatus =
           configNodeClient.dropSchemaTemplate(dropSchemaTemplateStatement.getTemplateName());
       // Get response or throw exception
-      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
+      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()
+          && !(dropSchemaTemplateStatement.hasIfExistsCondition()
+              && tsStatus.getCode() == TSStatusCode.UNDEFINED_TEMPLATE.getStatusCode())) {
         future.setException(new IoTDBException(tsStatus));
       } else {
         future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
@@ -2459,7 +2466,11 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
         // keep waiting until task ends
       } while (TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode() == tsStatus.getCode());
 
-      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
+      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()
+          && !(unsetSchemaTemplateStatement.hasIfExistsCondition()
+              && (tsStatus.getCode() == TSStatusCode.TEMPLATE_NOT_SET.getStatusCode()
+                  || ClusterTemplateManager.isTemplateNotFoundStatus(
+                      tsStatus, unsetSchemaTemplateStatement.getTemplateName())))) {
         future.setException(new IoTDBException(tsStatus));
       } else {
         future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
@@ -4574,12 +4585,15 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   @Override
-  public SettableFuture<ConfigTaskResult> dropContinuousQuery(final String cqId) {
+  public SettableFuture<ConfigTaskResult> dropContinuousQuery(
+      final DropContinuousQueryStatement statement) {
     final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
     try (final ConfigNodeClient client =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
-      final TSStatus executionStatus = client.dropCQ(new TDropCQReq(cqId));
-      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != executionStatus.getCode()) {
+      final TSStatus executionStatus = client.dropCQ(new TDropCQReq(statement.getCqId()));
+      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != executionStatus.getCode()
+          && !(statement.hasIfExistsCondition()
+              && executionStatus.getCode() == TSStatusCode.NO_SUCH_CQ.getStatusCode())) {
         future.setException(new IoTDBException(executionStatus));
       } else {
         future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));

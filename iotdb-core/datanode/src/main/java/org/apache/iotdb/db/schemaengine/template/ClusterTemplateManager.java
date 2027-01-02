@@ -206,6 +206,16 @@ public class ClusterTemplateManager implements ITemplateManager {
     }
   }
 
+  public static boolean isTemplateNotFoundStatus(TSStatus status, String templateName) {
+    return status != null
+        && (status.getCode() == TSStatusCode.UNDEFINED_TEMPLATE.getStatusCode()
+            || (status.getCode() == TSStatusCode.METADATA_ERROR.getStatusCode()
+                && String.format(
+                        DataNodeSchemaMessages.MESSAGE_TEMPLATE_ARG_DOES_NOT_EXIST_4A10C963,
+                        templateName)
+                    .equals(status.getMessage())));
+  }
+
   private static RuntimeException wrapTemplateRpcException(
       String message, Exception cause, TSStatusCode statusCode) {
     IoTDBException exception = new IoTDBException(message, statusCode.getStatusCode());

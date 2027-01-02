@@ -729,6 +729,8 @@ public final class DataNodeSchemaMessages {
   public static final String TEMPLATE_ON_PATH_DIFFERENT_FROM_FMT =
       "The template on %s is different from %s";
   public static final String UNDEFINED_TEMPLATE_NAME_FMT = "Undefined template name: %s";
+  public static final String MESSAGE_TEMPLATE_ARG_DOES_NOT_EXIST_4A10C963 =
+      "Template %s does not exist";
   public static final String COLOSSAL_RECORD_FMT =
       "Record of key [%s] is too large for SchemaFile to store, content size:%d";
   public static final String KEY_TOO_LARGE_FOR_INTERNAL_PAGE_FMT =

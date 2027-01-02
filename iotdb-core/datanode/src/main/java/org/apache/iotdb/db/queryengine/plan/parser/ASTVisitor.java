@@ -1339,7 +1339,10 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   // Drop CQ =====================================================================
   @Override
   public Statement visitDropContinuousQuery(IoTDBSqlParser.DropContinuousQueryContext ctx) {
-    return new DropContinuousQueryStatement(parseIdentifier(ctx.cqId.getText()));
+    DropContinuousQueryStatement statement =
+        new DropContinuousQueryStatement(parseIdentifier(ctx.cqId.getText()));
+    statement.setIfExists(ctx.EXISTS() != null);
+    return statement;
   }
 
   // Show CQs =====================================================================
@@ -4348,6 +4351,7 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   public Statement visitDropTimeseriesOfSchemaTemplate(
       IoTDBSqlParser.DropTimeseriesOfSchemaTemplateContext ctx) {
     DeactivateTemplateStatement statement = new DeactivateTemplateStatement();
+    statement.setIfExists(ctx.EXISTS() != null);
     if (ctx.templateName != null) {
       statement.setTemplateName(parseIdentifier(ctx.templateName.getText()));
     }
@@ -4363,12 +4367,17 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   public Statement visitUnsetSchemaTemplate(IoTDBSqlParser.UnsetSchemaTemplateContext ctx) {
     String templateName = parseIdentifier(ctx.templateName.getText());
     PartialPath path = parsePrefixPath(ctx.prefixPath());
-    return new UnsetSchemaTemplateStatement(templateName, path);
+    UnsetSchemaTemplateStatement statement = new UnsetSchemaTemplateStatement(templateName, path);
+    statement.setIfExists(ctx.EXISTS() != null);
+    return statement;
   }
 
   @Override
   public Statement visitDropSchemaTemplate(IoTDBSqlParser.DropSchemaTemplateContext ctx) {
-    return new DropSchemaTemplateStatement(parseIdentifier(ctx.templateName.getText()));
+    DropSchemaTemplateStatement statement =
+        new DropSchemaTemplateStatement(parseIdentifier(ctx.templateName.getText()));
+    statement.setIfExists(ctx.EXISTS() != null);
+    return statement;
   }
 
   // PIPE

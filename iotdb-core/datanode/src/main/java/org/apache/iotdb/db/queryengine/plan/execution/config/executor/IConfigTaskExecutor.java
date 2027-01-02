@@ -57,6 +57,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.CreateTriggerStat
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DatabaseSchemaStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DeleteDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DeleteTimeSeriesStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.DropContinuousQueryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.GetRegionIdStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.GetSeriesSlotListStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.GetTimeSlotListStatement;
@@ -321,7 +322,7 @@ public interface IConfigTaskExecutor {
   SettableFuture<ConfigTaskResult> createContinuousQuery(
       CreateContinuousQueryStatement createContinuousQueryStatement, MPPQueryContext context);
 
-  SettableFuture<ConfigTaskResult> dropContinuousQuery(String cqId);
+  SettableFuture<ConfigTaskResult> dropContinuousQuery(DropContinuousQueryStatement statement);
 
   SettableFuture<ConfigTaskResult> showContinuousQueries();
 

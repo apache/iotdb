@@ -22,6 +22,7 @@ package org.apache.iotdb.confignode.procedure.impl.schema;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.schema.template.Template;
+import org.apache.iotdb.confignode.procedure.exception.ProcedureException;
 import org.apache.iotdb.confignode.procedure.store.ProcedureType;
 
 import org.apache.tsfile.enums.TSDataType;
@@ -38,6 +39,9 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 
 public class DeactivateTemplateProcedureTest {
 
@@ -83,5 +87,28 @@ public class DeactivateTemplateProcedureTest {
 
     Assert.assertEquals(queryId, deserializedProcedure.getQueryId());
     Assert.assertEquals(templateSetInfo, deserializedProcedure.getTemplateSetInfo());
+  }
+
+  @Test
+  public void preserveBlacklistConstructionFailure() throws IllegalPathException {
+    final TestableDeactivateTemplateProcedure procedure = new TestableDeactivateTemplateProcedure();
+    final ProcedureException failure = new ProcedureException("DataNode blacklist request failed");
+    procedure.markFailed(failure);
+
+    assertEquals(
+        DeactivateTemplateProcedure.Flow.NO_MORE_STATE,
+        procedure.handleConstructBlackListResult(0));
+    assertSame(failure, procedure.getException());
+  }
+
+  private static class TestableDeactivateTemplateProcedure extends DeactivateTemplateProcedure {
+
+    private TestableDeactivateTemplateProcedure() throws IllegalPathException {
+      super("1", new HashMap<>(), false);
+    }
+
+    private void markFailed(ProcedureException failure) {
+      setFailure(failure);
+    }
   }
 }

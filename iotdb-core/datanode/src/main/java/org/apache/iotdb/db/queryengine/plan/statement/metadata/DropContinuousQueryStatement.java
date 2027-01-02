@@ -31,12 +31,22 @@ import java.util.List;
 
 public class DropContinuousQueryStatement extends Statement implements IConfigStatement {
 
+  private boolean ifExistsCondition;
+
   private final String cqId;
 
   public DropContinuousQueryStatement(String cqId) {
     super();
     statementType = StatementType.DROP_CONTINUOUS_QUERY;
     this.cqId = cqId;
+  }
+
+  public boolean hasIfExistsCondition() {
+    return ifExistsCondition;
+  }
+
+  public void setIfExists(boolean ifExistsCondition) {
+    this.ifExistsCondition = ifExistsCondition;
   }
 
   public String getCqId() {

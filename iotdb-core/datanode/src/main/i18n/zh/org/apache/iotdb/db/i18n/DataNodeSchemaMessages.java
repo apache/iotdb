@@ -715,6 +715,8 @@ public final class DataNodeSchemaMessages {
   public static final String TEMPLATE_ON_PATH_DIFFERENT_FROM_FMT =
       "%s 上的模板与 %s 不同";
   public static final String UNDEFINED_TEMPLATE_NAME_FMT = "未定义的模板名：%s";
+  public static final String MESSAGE_TEMPLATE_ARG_DOES_NOT_EXIST_4A10C963 =
+      "模板 %s 不存在";
   public static final String COLOSSAL_RECORD_FMT =
       "key [%s] 的记录过大，SchemaFile 无法存储，内容大小：%d";
   public static final String KEY_TOO_LARGE_FOR_INTERNAL_PAGE_FMT =

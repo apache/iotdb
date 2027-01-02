@@ -103,18 +103,7 @@ public class DeactivateTemplateProcedure
       switch (state) {
         case CONSTRUCT_BLACK_LIST:
           LOGGER.info(ProcedureMessages.CONSTRUCT_SCHEMA_BLACK_LIST_WITH_TEMPLATE, requestMessage);
-          if (constructBlackList(env) > 0) {
-            setNextState(DeactivateTemplateState.CLEAN_DATANODE_SCHEMA_CACHE);
-            break;
-          } else {
-            setFailure(
-                new ProcedureException(
-                    new IoTDBException(
-                        ProcedureMessages
-                            .TARGET_DEVICE_TEMPLATE_IS_NOT_ACTIVATED_ON_ANY_PATH_MATCHED,
-                        TSStatusCode.TEMPLATE_NOT_ACTIVATED.getStatusCode())));
-            return Flow.NO_MORE_STATE;
-          }
+          return handleConstructBlackListResult(constructBlackList(env));
         case CLEAN_DATANODE_SCHEMA_CACHE:
           LOGGER.info(
               ProcedureMessages.INVALIDATE_CACHE_OF_TEMPLATE_TIMESERIES_FIRST_TIME, requestMessage);
@@ -156,6 +145,22 @@ public class DeactivateTemplateProcedure
           state,
           (System.currentTimeMillis() - startTime));
     }
+  }
+
+  Flow handleConstructBlackListResult(long preDeletedNum) {
+    if (isFailed()) {
+      return Flow.NO_MORE_STATE;
+    }
+    if (preDeletedNum > 0) {
+      setNextState(DeactivateTemplateState.CLEAN_DATANODE_SCHEMA_CACHE);
+      return Flow.HAS_MORE_STATE;
+    }
+    setFailure(
+        new ProcedureException(
+            new IoTDBException(
+                ProcedureMessages.TARGET_DEVICE_TEMPLATE_IS_NOT_ACTIVATED_ON_ANY_PATH_MATCHED,
+                TSStatusCode.TEMPLATE_NOT_ACTIVATED.getStatusCode())));
+    return Flow.NO_MORE_STATE;
   }
 
   // return the total num of timeSeries in schema black list
