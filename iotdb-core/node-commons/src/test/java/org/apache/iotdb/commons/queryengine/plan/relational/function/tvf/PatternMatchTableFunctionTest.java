@@ -36,6 +36,7 @@ import org.apache.tsfile.read.common.block.column.DoubleColumnBuilder;
 import org.apache.tsfile.read.common.block.column.IntColumnBuilder;
 import org.apache.tsfile.read.common.block.column.LongColumnBuilder;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.junit.Test;
 
 import java.io.File;
@@ -827,6 +828,11 @@ public class PatternMatchTableFunctionTest {
 
     @Override
     public LocalDate getLocalDate(int columnIndex) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public TsPrimitiveType getVariant(int columnIndex) {
       throw new UnsupportedOperationException();
     }
 

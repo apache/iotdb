@@ -21,6 +21,7 @@ package org.apache.iotdb.calc.execution.operator.process.function.partition;
 
 import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.utils.ObjectTypeUtils;
+import org.apache.iotdb.commons.udf.utils.UDFDataTypeTransformer;
 import org.apache.iotdb.udf.api.relational.access.Record;
 import org.apache.iotdb.udf.api.type.Type;
 
@@ -31,6 +32,7 @@ import org.apache.tsfile.read.common.block.column.VariantColumn;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.DateUtils;
+import org.apache.tsfile.utils.TsPrimitiveType;
 
 import java.io.File;
 import java.time.LocalDate;
@@ -176,9 +178,21 @@ public class Slice {
 
     @Override
     public Binary getBinary(int columnIndex) {
+      if (originalColumns[columnIndex].isNull(offset)) {
+        return null;
+      }
       Type type = dataTypes.get(columnIndex);
       if (type == OBJECT) {
         throw new UnsupportedOperationException(OBJECT_ERR_MSG);
+      }
+      if (type == Type.VARIANT) {
+        TsPrimitiveType value = getVariantValueSafely(columnIndex);
+        if (value == null) {
+          return null;
+        }
+        if (value.getDataType() == org.apache.tsfile.enums.TSDataType.OBJECT) {
+          throw new UnsupportedOperationException(OBJECT_ERR_MSG);
+        }
       }
       return getBinarySafely(columnIndex);
     }
@@ -189,8 +203,18 @@ public class Slice {
 
     @Override
     public String getString(int columnIndex) {
-      Binary binary = originalColumns[columnIndex].getBinary(offset);
+      if (originalColumns[columnIndex].isNull(offset)) {
+        return null;
+      }
       Type type = dataTypes.get(columnIndex);
+      if (type == Type.VARIANT) {
+        TsPrimitiveType value = getVariantValueSafely(columnIndex);
+        if (value == null) {
+          return null;
+        }
+        type = UDFDataTypeTransformer.transformToUDFDataType(value.getDataType());
+      }
+      Binary binary = originalColumns[columnIndex].getBinary(offset);
       if (type == OBJECT) {
         return BytesUtils.parseObjectByteArrayToString(binary.getValues());
       } else if (type == Type.BLOB) {
@@ -206,17 +230,43 @@ public class Slice {
     }
 
     @Override
+    public TsPrimitiveType getVariant(int columnIndex) {
+      return getVariantValueSafely(columnIndex);
+    }
+
+    /** Returns null for a SQL NULL VARIANT cell before inspecting its runtime type. */
+    private TsPrimitiveType getVariantValueSafely(int columnIndex) {
+      Column column = originalColumns[columnIndex];
+      if (column.isNull(offset)) {
+        return null;
+      }
+      return column.getTsPrimitiveType(offset);
+    }
+
+    @Override
     public Object getObject(int columnIndex) {
+      if (originalColumns[columnIndex].isNull(offset)) {
+        return null;
+      }
       Type type = dataTypes.get(columnIndex);
       if (type == OBJECT) {
         throw new UnsupportedOperationException(OBJECT_ERR_MSG);
+      }
+      if (type == Type.VARIANT) {
+        TsPrimitiveType value = getVariantValueSafely(columnIndex);
+        if (value == null) {
+          return null;
+        }
+        if (value.getDataType() == org.apache.tsfile.enums.TSDataType.OBJECT) {
+          throw new UnsupportedOperationException(OBJECT_ERR_MSG);
+        }
       }
       return originalColumns[columnIndex].getObject(offset);
     }
 
     @Override
     public Optional<File> getObjectFile(int columnIndex) {
-      if (getDataType(columnIndex) != Type.OBJECT) {
+      if (!isObjectValue(columnIndex)) {
         throw new UnsupportedOperationException(CalcMessages.CURRENT_COLUMN_IS_NOT_OBJECT_COLUMN);
       }
       return ObjectTypeUtils.getObjectPathFromBinary(getBinarySafely(columnIndex));
@@ -224,11 +274,23 @@ public class Slice {
 
     @Override
     public long objectLength(int columnIndex) {
-      if (getDataType(columnIndex) != Type.OBJECT) {
+      if (!isObjectValue(columnIndex)) {
         throw new UnsupportedOperationException(CalcMessages.CURRENT_COLUMN_IS_NOT_OBJECT_COLUMN);
       }
       Binary binary = getBinarySafely(columnIndex);
       return ObjectTypeUtils.getObjectLength(binary);
+    }
+
+    private boolean isObjectValue(int columnIndex) {
+      Type type = dataTypes.get(columnIndex);
+      if (type == Type.OBJECT) {
+        return true;
+      }
+      if (type == Type.VARIANT) {
+        TsPrimitiveType value = getVariantValueSafely(columnIndex);
+        return value != null && value.getDataType() == org.apache.tsfile.enums.TSDataType.OBJECT;
+      }
+      return false;
     }
 
     @Override

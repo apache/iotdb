@@ -72,4 +72,10 @@ public:
                                      int32_t positionCount) override;
 };
 
+class VariantColumnDecoder : public BaseColumnDecoder {
+public:
+  std::unique_ptr<Column> readColumn(MyStringBuffer& buffer, TSDataType::TSDataType dataType,
+                                     int32_t positionCount) override;
+};
+
 #endif

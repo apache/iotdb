@@ -28,6 +28,7 @@ import org.apache.tsfile.read.common.type.UnknownType;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.DateUtils;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.junit.Assert;
 import org.junit.Test;
@@ -144,6 +145,43 @@ public class IoTDBJDBCDataSetTest {
         readRpcObject(objectType, objectColumn, 1_000));
     Assert.assertEquals(
         BytesUtils.parseObjectByteArrayToString(object), readRpcString(objectType, objectColumn));
+
+    Type variantType = Type.fromTsDataType(TSDataType.VARIANT);
+    Column variantColumn =
+        variantType
+            .createColumnBuilder(1)
+            .writeTsPrimitiveType(TsPrimitiveType.getByType(TSDataType.INT32, 42))
+            .build();
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(TSDataType.INT32, 42),
+        readRpcObject(variantType, variantColumn, 1_000));
+    Assert.assertEquals("42", readRpcString(variantType, variantColumn));
+
+    Column doubleVariantColumn =
+        variantType
+            .createColumnBuilder(1)
+            .writeTsPrimitiveType(TsPrimitiveType.getByType(TSDataType.DOUBLE, 2.5))
+            .build();
+    Assert.assertEquals("2.5", readRpcString(variantType, doubleVariantColumn));
+
+    Column textVariantColumn =
+        variantType
+            .createColumnBuilder(1)
+            .writeTsPrimitiveType(
+                TsPrimitiveType.getByType(
+                    TSDataType.TEXT, new Binary("variant", TSFileConfig.STRING_CHARSET)))
+            .build();
+    Assert.assertEquals("variant", readRpcString(variantType, textVariantColumn));
+
+    Column blobVariantColumn =
+        variantType
+            .createColumnBuilder(1)
+            .writeTsPrimitiveType(
+                TsPrimitiveType.getByType(TSDataType.BLOB, new Binary(new byte[] {1, 2, 3})))
+            .build();
+    Assert.assertEquals(
+        BytesUtils.parseBlobByteArrayToString(new byte[] {1, 2, 3}),
+        readRpcString(variantType, blobVariantColumn));
 
     Assert.assertNull(
         TypeServices.RPC_OBJECT_READER_SERVICE

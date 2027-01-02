@@ -45,8 +45,6 @@ final class TypeServices {
             case OBJECT -> BytesUtils::parseObjectByteArrayToString;
             case BLOB -> BytesUtils::parseBlobByteArrayToString;
             case DATE -> value -> DateUtils.formatDate(BytesUtils.bytesToInt(value));
-            // A VARIANT row keeps its own logical type and this protocol carries no row type, so
-            // the value is not decoded here (same as the other unsupported types)
             case VARIANT, ROW, UNKNOWN, VECTOR -> ignored -> null;
           };
 
@@ -91,8 +89,7 @@ final class TypeServices {
                 (actualType, column, position, timeFactor) ->
                     DateUtils.formatDate(actualType.getInt(column, position));
             case VARIANT ->
-                (actualType, column, position, timeFactor) ->
-                    readVariantObject(column, position, timeFactor);
+                (actualType, column, position, timeFactor) -> column.getTsPrimitiveType(position);
             case ROW, UNKNOWN, VECTOR -> (actualType, column, position, timeFactor) -> null;
           };
 
@@ -134,41 +131,29 @@ final class TypeServices {
             case DATE ->
                 (actualType, column, position, timeFormat, timePrecision, zoneId) ->
                     DateUtils.formatDate(actualType.getInt(column, position));
-            case VARIANT ->
-                (actualType, column, position, timeFormat, timePrecision, zoneId) ->
-                    readVariantString(column, position, timeFormat, timePrecision, zoneId);
+            case VARIANT -> TypeServices::readVariantString;
             case ROW, UNKNOWN, VECTOR ->
                 (actualType, column, position, timeFormat, timePrecision, zoneId) -> null;
           };
+
+  private static String readVariantString(
+      Type type,
+      Column column,
+      int position,
+      String timeFormat,
+      String timePrecision,
+      ZoneId zoneId) {
+    Type rowType = Type.fromTsDataType(column.getTsPrimitiveType(position).getDataType());
+    return RPC_STRING_READER_SERVICE
+        .call(rowType)
+        .read(rowType, column, position, timeFormat, timePrecision, zoneId);
+  }
 
   static {
     JDBC_STRING_READER_SERVICE.check();
     JDBC_OBJECT_READER_SERVICE.check();
     RPC_OBJECT_READER_SERVICE.check();
     RPC_STRING_READER_SERVICE.check();
-  }
-
-  /**
-   * Resolves the logical type of a single VARIANT row. A VARIANT column keeps each row's own type,
-   * so readers dispatch to that type's reader instead of assuming one column type.
-   */
-  private static Type variantRowType(Column column, int position) {
-    return Type.fromTsDataType(column.getTsPrimitiveType(position).getDataType());
-  }
-
-  private static Object readVariantObject(Column column, int position, int timeFactor) {
-    Type rowType = variantRowType(column, position);
-    return TypeServices.RPC_OBJECT_READER_SERVICE
-        .call(rowType)
-        .read(rowType, column, position, timeFactor);
-  }
-
-  private static String readVariantString(
-      Column column, int position, String timeFormat, String timePrecision, ZoneId zoneId) {
-    Type rowType = variantRowType(column, position);
-    return TypeServices.RPC_STRING_READER_SERVICE
-        .call(rowType)
-        .read(rowType, column, position, timeFormat, timePrecision, zoneId);
   }
 
   private TypeServices() {}

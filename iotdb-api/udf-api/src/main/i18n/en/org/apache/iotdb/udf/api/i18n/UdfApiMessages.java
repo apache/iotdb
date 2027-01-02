@@ -149,4 +149,7 @@ public final class UdfApiMessages {
 
   public static final String EXCEPTION_SHOULD_BE_A_NON_NEGATIVE_VALUE_D7F8F4F0 =
       "should be a non-negative value";
+
+  public static final String EXCEPTION_TVF_SCALAR_PARAMETER_ARG_CANNOT_HAVE_TYPE_VARIANT_A7AE55C1 =
+      "TVF scalar parameter %s cannot have type VARIANT.";
 }

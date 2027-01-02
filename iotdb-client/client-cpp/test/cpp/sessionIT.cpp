@@ -67,9 +67,8 @@ static void waitForDeleteTimeSeriesProcedure(Session* target, int64_t previousId
       }
       const string state = fields[3].stringV.value();
       if (state == "ROLLEDBACK") {
-        const string error = fields[5].stringV.is_initialized()
-                                 ? fields[5].stringV.value()
-                                 : "unknown error";
+        const string error =
+            fields[5].stringV.is_initialized() ? fields[5].stringV.value() : "unknown error";
         throw runtime_error("Asynchronous timeseries deletion rolled back: " + error);
       }
       if (state == "SUCCESS") {
@@ -597,7 +596,7 @@ TEST_CASE("Test insertTablet multi datatype", "[testInsertTabletMultiDatatype]")
   while (dataIter.next()) {
     REQUIRE(dataIter.getLongByIndex(2).value() == s1Value);
     REQUIRE(dataIter.getDateByIndex(3).value() == s2Value);
-    REQUIRE(dataIter.getStringByIndex(4).value() == s3Value);
+    REQUIRE(dataIter.getStringByIndex(4).value() == formatBlobValue(s3Value));
     REQUIRE(dataIter.getStringByIndex(5).value() == s4Value);
     count++;
   }
@@ -909,16 +908,14 @@ TEST_CASE("Fast Last Query returns all series under a tree prefix", "[fastLastQu
     if (session->checkTimeseriesExists(path)) {
       deleteTimeseriesAndWait(session.get(), path);
     }
-    session->createTimeseries(path, TSDataType::INT64, TSEncoding::RLE,
-                              CompressionType::SNAPPY);
+    session->createTimeseries(path, TSDataType::INT64, TSEncoding::RLE, CompressionType::SNAPPY);
   }
   session->insertRecord("root.test.fast_last_cpp.d1", 20, {"s1", "s2"}, {"1", "2"});
   session->insertRecord("root.test.fast_last_cpp.d1", 30, {"s1"}, {"3"});
   session->insertRecord("root.test.fast_last_cpp.d2", 40, {"s1"}, {"4"});
 
-  const map<string, string> expected = {{paths[0], "30,3,INT64"},
-                                        {paths[1], "20,2,INT64"},
-                                        {paths[2], "40,4,INT64"}};
+  const map<string, string> expected = {
+      {paths[0], "30,3,INT64"}, {paths[1], "20,2,INT64"}, {paths[2], "40,4,INT64"}};
   const vector<string> prefix = {"root", "test", "fast_last_cpp"};
   for (int query = 0; query < 2; ++query) {
     auto dataSet = session->executeFastLastDataQueryForOnePrefixPath(prefix);
@@ -928,8 +925,8 @@ TEST_CASE("Fast Last Query returns all series under a tree prefix", "[fastLastQu
       REQUIRE(row->fields.size() == 3);
       const auto& fields = row->fields;
       auto inserted = actual.emplace(fields[0].stringV.value(),
-                                     to_string(row->timestamp) + "," +
-                                         fields[1].stringV.value() + "," + fields[2].stringV.value());
+                                     to_string(row->timestamp) + "," + fields[1].stringV.value() +
+                                         "," + fields[2].stringV.value());
       REQUIRE(inserted.second);
     }
     dataSet->closeOperationHandle();

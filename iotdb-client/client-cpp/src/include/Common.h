@@ -38,6 +38,8 @@ std::string getTimePrecision(int32_t timeFactor);
 
 std::string formatDatetime(const std::string& format, const std::string& precision,
                            int64_t timestamp, const std::string& zoneId);
+std::string formatObjectValue(const std::string& value);
+std::string formatBlobValue(const std::string& value);
 
 std::tm convertToTimestamp(int64_t value, int32_t timeFactor);
 std::tm int32ToDate(int32_t value);
@@ -75,7 +77,8 @@ enum TSDataType {
   DATE = (char)9,
   BLOB = (char)10,
   STRING = (char)11,
-  OBJECT = (char)12
+  OBJECT = (char)12,
+  VARIANT = (char)13
 };
 }
 
@@ -183,6 +186,7 @@ public:
     case TSDataType::TEXT:
     case TSDataType::STRING:
     case TSDataType::BLOB:
+    case TSDataType::OBJECT:
       return !stringV.is_initialized();
     case TSDataType::DATE:
       return !dateV.is_initialized() || dateV.value().is_not_a_date();

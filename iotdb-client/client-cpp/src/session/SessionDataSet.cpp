@@ -121,6 +121,12 @@ std::string RowRecord::toString() {
       }
       break;
     case TSDataType::BLOB:
+      if (f.isNull()) {
+        ret.append("null");
+      } else {
+        ret.append(formatBlobValue(f.stringV.value()));
+      }
+      break;
     case TSDataType::STRING:
     case TSDataType::TEXT:
       if (f.isNull()) {
@@ -259,6 +265,16 @@ Optional<IoTDBDate> SessionDataSet::DataIterator::getDate(const std::string& col
   return impl_->iotdbRpcDataSet_->getDate(columnName);
 }
 
+Optional<Field> SessionDataSet::DataIterator::getVariantByIndex(int32_t columnIndex) {
+  const Field& field = impl_->iotdbRpcDataSet_->getVariantByIndex(columnIndex);
+  return field.isNull() ? Optional<Field>::none() : Optional<Field>::of(field);
+}
+
+Optional<Field> SessionDataSet::DataIterator::getVariant(const std::string& columnName) {
+  const Field& field = impl_->iotdbRpcDataSet_->getVariant(columnName);
+  return field.isNull() ? Optional<Field>::none() : Optional<Field>::of(field);
+}
+
 int32_t SessionDataSet::DataIterator::findColumn(const std::string& columnName) {
   return impl_->iotdbRpcDataSet_->findColumn(columnName);
 }
@@ -285,6 +301,9 @@ shared_ptr<RowRecord> SessionDataSet::constructRowRecordFromValueArray() {
       TSDataType::TSDataType dataType = impl_->iotdbRpcDataSet_->getDataType(columnName);
       field.dataType = dataType;
       switch (dataType) {
+      case TSDataType::VARIANT:
+        field = impl_->iotdbRpcDataSet_->getVariant(columnName);
+        break;
       case TSDataType::BOOLEAN:
         field.boolV = impl_->iotdbRpcDataSet_->getBoolean(columnName);
         break;
@@ -307,8 +326,13 @@ shared_ptr<RowRecord> SessionDataSet::constructRowRecordFromValueArray() {
       case TSDataType::TEXT:
       case TSDataType::BLOB:
       case TSDataType::STRING:
-      case TSDataType::OBJECT:
+        // BLOB stays raw here so RowRecord::toString formats it exactly once, matching the
+        // pre-existing RowRecord field contract.
         field.stringV = impl_->iotdbRpcDataSet_->getBinary(columnName)->getStringValue();
+        break;
+      case TSDataType::OBJECT:
+        // getBinary rejects OBJECT values, so reuse the formatted string representation.
+        field.stringV = impl_->iotdbRpcDataSet_->getString(columnName);
         break;
       default:
         throw UnSupportedDataTypeException("Data type is not supported.");

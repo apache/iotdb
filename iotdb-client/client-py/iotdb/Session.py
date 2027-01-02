@@ -1800,6 +1800,10 @@ class Session(object):
                 values_tobe_packed.append(b"\x0b")
                 values_tobe_packed.append(len(value_bytes))
                 values_tobe_packed.append(value_bytes)
+            elif data_type == 12 or data_type == 13:
+                raise RuntimeError(
+                    "Unsupported data type for record insertion: " + str(data_type)
+                )
             else:
                 raise RuntimeError("Unsupported data type:" + str(data_type))
         format_str = "".join(format_str_list)

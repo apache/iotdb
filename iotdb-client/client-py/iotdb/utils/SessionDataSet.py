@@ -107,10 +107,12 @@ class SessionDataSet(object):
             timestamp, values = 0, row
         else:
             timestamp, values = row[0], row[1:]
-        fields = [
-            Field(data_type, value, self.__zone_id, self.__time_precision)
-            for data_type, value in zip(self.__field_types, values)
-        ]
+        fields = []
+        for data_type, value in zip(self.__field_types, values):
+            field = Field(data_type, value, self.__zone_id, self.__time_precision)
+            if data_type == TSDataType.VARIANT and value is not None:
+                field = field.get_variant()
+            fields.append(field)
         return RowRecord(timestamp, fields)
 
     def construct_row_record_from_data_frame(self):
@@ -151,6 +153,9 @@ def result_set_to_pandas(result_set: SessionDataSet) -> pd.DataFrame:
 
 
 def get_typed_point(field: Field, none_value=None):
+    if field.is_null():
+        return none_value
+
     choices = {
         # In Case of Boolean, cast to 0 / 1
         TSDataType.BOOLEAN: lambda f: 1 if f.get_bool_value() else 0,
@@ -163,6 +168,8 @@ def get_typed_point(field: Field, none_value=None):
         TSDataType.STRING: lambda f: f.get_string_value(),
         TSDataType.DATE: lambda f: f.get_date_value(),
         TSDataType.BLOB: lambda f: f.get_binary_value(),
+        TSDataType.OBJECT: lambda f: f.get_string_value(),
+        TSDataType.VARIANT: lambda f: f.get_variant_value(),
     }
 
     result_next_type: TSDataType = field.get_data_type()

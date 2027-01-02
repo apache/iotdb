@@ -121,7 +121,9 @@ def test_numpy_tablet_single_field_object_blob_records():
         [(b"longer than a pointer",), (b"c\x00de",)], dtype=[("payload", object)]
     )
     column = records[["payload"]]
-    tablet = NumpyTablet("root.sg.d", ["s"], [TSDataType.BLOB], [column], np.array([1, 2]))
+    tablet = NumpyTablet(
+        "root.sg.d", ["s"], [TSDataType.BLOB], [column], np.array([1, 2])
+    )
     records["payload"] = b"changed"
     expected = Tablet(
         "root.sg.d",

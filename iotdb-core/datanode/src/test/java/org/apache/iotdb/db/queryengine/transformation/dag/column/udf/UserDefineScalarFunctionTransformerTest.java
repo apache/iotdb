@@ -30,16 +30,22 @@ import org.apache.iotdb.udf.api.relational.access.Record;
 import org.apache.iotdb.udf.api.type.Type;
 
 import org.apache.tsfile.block.column.Column;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.column.IntColumn;
 import org.apache.tsfile.read.common.block.column.TimeColumn;
+import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
+import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.junit.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.apache.tsfile.read.common.type.IntType.INT32;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -83,6 +89,82 @@ public class UserDefineScalarFunctionTransformerTest {
       assertTrue(result.isNull(2));
       assertEquals(41, result.getInt(3));
       verify(function, times(2)).evaluate(any(Record.class), any(IoTDBLocal.class));
+    } finally {
+      transformer.close();
+    }
+  }
+
+  private static ColumnTransformerBuilder.Context mockContext() {
+    ColumnTransformerBuilder.Context context = mock(ColumnTransformerBuilder.Context.class);
+    when(context.getIoTDBLocalFactory()).thenReturn(IoTDBLocalImpl.FACTORY);
+    when(context.getFragmentInstanceId()).thenReturn("fragment");
+    when(context.getOuterGlobalQueryId()).thenReturn("variant");
+    when(context.getOuterQueryDeadlineMs()).thenReturn(Long.MAX_VALUE);
+    return context;
+  }
+
+  @Test
+  public void testVariantReturningUdfPassesThroughInput() throws Exception {
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 3);
+    builder.writeInt(42);
+    builder.writeBinary(TSDataType.TEXT, new Binary("RUN", StandardCharsets.UTF_8));
+    builder.appendNull();
+    IdentityColumnTransformer input = new IdentityColumnTransformer(VARIANT, 0);
+    input.initFromTsBlock(new TsBlock(new TimeColumn(3, new long[3]), builder.build()));
+    input.addReferenceCount();
+    ScalarFunction function = mock(ScalarFunction.class);
+    when(function.evaluate(any(Record.class), any(IoTDBLocal.class)))
+        .thenAnswer(call -> call.<Record>getArgument(0).getVariant(0));
+
+    UserDefineScalarFunctionTransformer transformer =
+        new UserDefineScalarFunctionTransformer(
+            VARIANT,
+            function,
+            List.of(input),
+            new FunctionArguments(List.of(Type.VARIANT), Map.of()),
+            mockContext());
+    transformer.addReferenceCount();
+    try {
+      transformer.tryEvaluate();
+      Column result = transformer.getColumn();
+      assertEquals(3, result.getPositionCount());
+      TsPrimitiveType first = result.getTsPrimitiveType(0);
+      assertEquals(TSDataType.INT32, first.getDataType());
+      assertEquals(42, first.getInt());
+      TsPrimitiveType second = result.getTsPrimitiveType(1);
+      assertEquals(TSDataType.TEXT, second.getDataType());
+      assertEquals("RUN", second.getBinary().getStringValue(StandardCharsets.UTF_8));
+      assertTrue(result.isNull(2));
+    } finally {
+      transformer.close();
+    }
+  }
+
+  @Test
+  public void testVariantReturningUdfConstructsValues() throws Exception {
+    IdentityColumnTransformer input = new IdentityColumnTransformer(INT32, 0);
+    input.initFromTsBlock(
+        new TsBlock(
+            new TimeColumn(2, new long[2]), new IntColumn(2, Optional.empty(), new int[] {1, 2})));
+    input.addReferenceCount();
+    ScalarFunction function = mock(ScalarFunction.class);
+    when(function.evaluate(any(Record.class), any(IoTDBLocal.class)))
+        .thenAnswer(call -> new TsPrimitiveType.TsInt(call.<Record>getArgument(0).getInt(0) + 1));
+
+    UserDefineScalarFunctionTransformer transformer =
+        new UserDefineScalarFunctionTransformer(
+            VARIANT,
+            function,
+            List.of(input),
+            new FunctionArguments(List.of(Type.INT32), Map.of()),
+            mockContext());
+    transformer.addReferenceCount();
+    try {
+      transformer.tryEvaluate();
+      Column result = transformer.getColumn();
+      assertEquals(2, result.getPositionCount());
+      assertEquals(2, result.getTsPrimitiveType(0).getInt());
+      assertEquals(3, result.getTsPrimitiveType(1).getInt());
     } finally {
       transformer.close();
     }

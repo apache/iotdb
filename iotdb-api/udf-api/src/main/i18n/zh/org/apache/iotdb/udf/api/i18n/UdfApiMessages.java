@@ -146,4 +146,7 @@ public final class UdfApiMessages {
   public static final String EXCEPTION_SHOULD_BE_A_POSITIVE_VALUE_081C5357 = "应为正数";
 
   public static final String EXCEPTION_SHOULD_BE_A_NON_NEGATIVE_VALUE_D7F8F4F0 = "应为非负数";
+
+  public static final String EXCEPTION_TVF_SCALAR_PARAMETER_ARG_CANNOT_HAVE_TYPE_VARIANT_A7AE55C1 =
+      "TVF 标量参数 %s 不支持 VARIANT 类型。";
 }

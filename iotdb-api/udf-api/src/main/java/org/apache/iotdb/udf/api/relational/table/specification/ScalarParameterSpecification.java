@@ -38,6 +38,12 @@ public class ScalarParameterSpecification extends ParameterSpecification {
       Object defaultValue,
       List<Function<Object, String>> checkers) {
     super(name, required, Optional.ofNullable(defaultValue));
+    if (type == Type.VARIANT) {
+      throw new IllegalArgumentException(
+          String.format(
+              UdfApiMessages.EXCEPTION_TVF_SCALAR_PARAMETER_ARG_CANNOT_HAVE_TYPE_VARIANT_A7AE55C1,
+              name));
+    }
     this.type = type;
     if (defaultValue != null && !type.checkObjectType(defaultValue)) {
       throw new IllegalArgumentException(

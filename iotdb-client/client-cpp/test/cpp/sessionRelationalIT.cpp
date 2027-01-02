@@ -269,7 +269,8 @@ TEST_CASE("Test RelationalTabletTsblockRead", "[testRelationalTabletTsblockRead]
       REQUIRE(dataIter.getStringByIndex(7).value() == "text_" + to_string(rowNum));
       REQUIRE(dataIter.getTimestampByIndex(8).value() == static_cast<int64_t>(timestamp));
       REQUIRE(dataIter.getDateByIndex(9).value() == IoTDBDate(2025, 5, 15));
-      REQUIRE(dataIter.getStringByIndex(10).value() == "blob_" + to_string(rowNum));
+      REQUIRE(dataIter.getStringByIndex(10).value() ==
+              formatBlobValue("blob_" + to_string(rowNum)));
       REQUIRE(dataIter.getStringByIndex(11).value() == "string_" + to_string(rowNum));
     }
     rowNum++;

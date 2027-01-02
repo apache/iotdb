@@ -330,12 +330,17 @@ public class IoTDBRelationalDatabaseMetadataTest {
     responses.put(
         COLUMNS_QUERY,
         informationSchemaColumns(
-            informationSchemaColumn("db_1", "files", "content", "OBJECT", "FIELD")));
+            informationSchemaColumn("db_1", "files", "content", "OBJECT", "FIELD"),
+            informationSchemaColumn("db_1", "files", "payload", "VARIANT", "FIELD")));
 
     try (ResultSet rs = metadata.getColumns(null, "db_1", "files", null)) {
       assertTrue(rs.next());
       assertEquals("OBJECT", rs.getString("TYPE_NAME"));
       assertEquals(Types.OTHER, rs.getInt("DATA_TYPE"));
+      assertTrue(rs.next());
+      assertEquals("VARIANT", rs.getString("TYPE_NAME"));
+      assertEquals(Types.OTHER, rs.getInt("DATA_TYPE"));
+      assertFalse(rs.next());
     }
   }
 
