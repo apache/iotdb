@@ -91,4 +91,23 @@ public abstract class InMultiColumnTransformer extends MultiColumnTransformer {
 
   protected abstract boolean matchesCandidate(
       Column input, Type candidateType, Column candidate, int index);
+
+  /**
+   * Compares an INT32 or INT64 input with a numeric candidate of any type. The candidate is never
+   * converted to the input type, because narrowing, truncating or saturating it could produce a
+   * false match.
+   */
+  protected static boolean matchesExactly(
+      long input, Type candidateType, Column candidate, int index) {
+    return switch (candidateType.getTypeEnum()) {
+      case FLOAT, DOUBLE -> matchesExactly(input, candidateType.getDouble(candidate, index));
+      default -> input == candidateType.getLong(candidate, index);
+    };
+  }
+
+  private static boolean matchesExactly(long input, double candidate) {
+    // 2^63 is out of range for a long, but (long) saturates it to Long.MAX_VALUE, which is rounded
+    // back to 2^63. The last check also rejects NaN and fractional candidates.
+    return candidate < 0x1p63 && input == (long) candidate && (double) input == candidate;
+  }
 }

@@ -45,6 +45,6 @@ public class InInt32MultiColumnTransformer extends InMultiColumnTransformer {
   @Override
   protected boolean matchesCandidate(
       Column input, Type candidateType, Column candidate, int index) {
-    return input.getInt(index) == candidateType.getInt(candidate, index);
+    return matchesExactly(input.getInt(index), candidateType, candidate, index);
   }
 }
