@@ -111,6 +111,7 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
   private final LoadConsensusSubmitter consensusSubmitter;
   private final boolean isGeneratedByPipe;
   private boolean rpcTransportFailure;
+  private boolean unresolvedCommitOutcome;
   private final Set<TConsensusGroupId> unresolvedRpcTransportFailureRegions = new HashSet<>();
 
   /** The source file being loaded, kept for the phase-two commands. */
@@ -179,6 +180,7 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
   public boolean execute(LoadSingleTsFileNode node) {
     this.currentNode = node;
     rpcTransportFailure = false;
+    unresolvedCommitOutcome = false;
     unresolvedRpcTransportFailureRegions.clear();
     dispatcher.setUuid(UUID.randomUUID().toString());
     regionRoutes.clear();
@@ -224,7 +226,7 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
 
   @Override
   public boolean shouldSkipTabletFallback() {
-    return rpcTransportFailure || !unresolvedRpcTransportFailureRegions.isEmpty();
+    return hasRpcTransportFailure() || unresolvedCommitOutcome;
   }
 
   private boolean firstPhase(LoadSingleTsFileNode node) {
@@ -725,6 +727,9 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
             TSStatusCode.representOf(commitStatus.getCode()).name(),
             commitStatus.getMessage());
         allCommitted = false;
+        // An acknowledged ABORT is idempotent and also succeeds after COMMIT, so it cannot tell
+        // whether this region imported the TsFile before reporting the failed COMMIT.
+        unresolvedCommitOutcome = true;
         resolveTheCommitOutcomeOf(regionId, loadId);
       } else {
         ++committedRegions;
@@ -737,7 +742,8 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
   /**
    * Ends a task whose COMMIT was not acknowledged, so the region does not keep a staged directory
    * that no later command refers to. The ABORT is idempotent with respect to the COMMIT: a region
-   * that did commit answers it with success as well, see {@code LoadTsFileManager#deleteAll}.
+   * that did commit answers it with success as well, see {@code LoadTsFileManager#deleteAll}. That
+   * acknowledgement cleans up the task but does not establish whether the data was imported.
    */
   private void resolveTheCommitOutcomeOf(final TConsensusGroupId regionId, final String loadId) {
     final LoadTsFileConsensusNode abort =
