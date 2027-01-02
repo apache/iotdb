@@ -40,7 +40,7 @@
 
 ## 选择哪个 SDK 压缩包
 
-CI 发版（[client-cpp-package.yml](../../.github/workflows/client-cpp-package.yml)）
+CI 发版（[client-cpp-package.yml](../../../.github/workflows/client-cpp-package.yml)）
 会按平台/工具链打出多份 zip，文件名形如
 `iotdb-session-cpp-<version>-<classifier>.zip`（解压后根目录即为 `include/` 与 `lib/`）。请按目标环境选择：
 
@@ -55,7 +55,7 @@ CI 发版（[client-cpp-package.yml](../../.github/workflows/client-cpp-package.
 当前 CMake 构建在配置阶段从源码编译 Thrift 0.25，**不再**通过
 `-Diotdb-tools-thrift.version=0.14.1.1-gcc4-SNAPSHOT` 等旧参数控制 glibc；
 Linux 发版包在 `manylinux_2_28` 容器中构建，部署机需要 glibc 2.28 或更新版本。
-详见 [client-cpp README](../../iotdb-client/client-cpp/README.md)。
+详见 [client-cpp README](../README_zh.md)。
 
 ## SDK 目录结构（解压后）
 
