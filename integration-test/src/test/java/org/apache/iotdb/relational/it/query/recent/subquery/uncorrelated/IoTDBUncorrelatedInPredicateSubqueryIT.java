@@ -138,6 +138,20 @@ public abstract class IoTDBUncorrelatedInPredicateSubqueryIT
     expectedHeader = new String[] {"s1"};
     retArray = new String[] {};
     tableResultSetEqualTest(sql, expectedHeader, retArray, DATABASE_NAME);
+
+    // Test case: where s not in (subquery), s contains null value. null not in (40) returns null
+    sql =
+        "SELECT s1 FROM table3 WHERE device_id = 'd_null' and s1 not in (SELECT s1 from table3 WHERE device_id = 'd01' and s1 = 40)";
+    expectedHeader = new String[] {"s1"};
+    retArray = new String[] {"30,"};
+    tableResultSetEqualTest(sql, expectedHeader, retArray, DATABASE_NAME);
+
+    // Test case: where s not in (subquery), s is between values of subquery. 40 not in (35, 45)
+    sql =
+        "SELECT s1 FROM table1 WHERE device_id = 'd01' and s1 not in (SELECT s1 + 5 from table3 WHERE device_id = 'd01')";
+    expectedHeader = new String[] {"s1"};
+    retArray = new String[] {"30,", "40,", "50,", "60,", "70,"};
+    tableResultSetEqualTest(sql, expectedHeader, retArray, DATABASE_NAME);
   }
 
   @Test
