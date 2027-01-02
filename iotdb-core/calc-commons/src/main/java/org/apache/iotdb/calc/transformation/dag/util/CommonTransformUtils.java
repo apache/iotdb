@@ -38,6 +38,19 @@ public class CommonTransformUtils {
     return first.compareTo(second);
   }
 
+  /**
+   * Compares a long with a double by their exact values. Only a pair that is equal after rounding
+   * the long to double needs more than {@link Double#compare}, whose NaN and -0.0 ordering is kept.
+   */
+  public static int compareLongToDouble(long first, double second) {
+    int result = Double.compare((double) first, second);
+    if (result != 0) {
+      return result;
+    }
+    // Longs close to Long.MAX_VALUE round up to 2^63, which is not a long itself
+    return second == 0x1p63 ? -1 : Long.compare(first, (long) second);
+  }
+
   public static Optional<Character> getEscapeCharacter(String escape) {
     if (escape.length() == 1) {
       return Optional.of(escape.charAt(0));
