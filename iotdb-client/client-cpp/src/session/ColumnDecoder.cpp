@@ -194,3 +194,169 @@ std::unique_ptr<Column> RunLengthColumnDecoder::readColumn(MyStringBuffer& buffe
   return std::unique_ptr<RunLengthEncodedColumn>(
       new RunLengthEncodedColumn(move(column), positionCount));
 }
+
+std::unique_ptr<Column> VariantColumnDecoder::readColumn(MyStringBuffer& buffer,
+                                                         TSDataType::TSDataType dataType,
+                                                         int32_t positionCount) {
+  if (dataType != TSDataType::VARIANT) {
+    throw IoTDBException("Invalid data type for VariantColumnDecoder");
+  }
+  if (positionCount < 0) {
+    throw IoTDBException("VariantColumnDecoder: negative position count");
+  }
+
+  constexpr uint8_t kNullMarker = 0xff;
+  constexpr uint8_t kEndMarker = 0xfe;
+  std::vector<TSDataType::TSDataType> types(positionCount, TSDataType::UNKNOWN);
+  std::vector<bool> nulls(positionCount, false);
+  std::vector<Field> values(positionCount);
+  std::vector<int32_t> groupCounts(6, 0);
+
+  for (int32_t row = 0; row < positionCount; ++row) {
+    uint8_t code = static_cast<uint8_t>(buffer.getChar());
+    if (code == kNullMarker) {
+      nulls[row] = true;
+      continue;
+    }
+    switch (code) {
+    case TSDataType::BOOLEAN:
+    case TSDataType::INT32:
+    case TSDataType::INT64:
+    case TSDataType::FLOAT:
+    case TSDataType::DOUBLE:
+    case TSDataType::TEXT:
+    case TSDataType::TIMESTAMP:
+    case TSDataType::DATE:
+    case TSDataType::BLOB:
+    case TSDataType::STRING:
+    case TSDataType::OBJECT:
+      types[row] = static_cast<TSDataType::TSDataType>(code);
+      break;
+    default:
+      throw IoTDBException("VariantColumnDecoder: invalid row type code " + std::to_string(code));
+    }
+    int group = 0;
+    switch (types[row]) {
+    case TSDataType::BOOLEAN:
+      group = 0;
+      break;
+    case TSDataType::INT32:
+    case TSDataType::DATE:
+      group = 1;
+      break;
+    case TSDataType::INT64:
+    case TSDataType::TIMESTAMP:
+      group = 2;
+      break;
+    case TSDataType::FLOAT:
+      group = 3;
+      break;
+    case TSDataType::DOUBLE:
+      group = 4;
+      break;
+    case TSDataType::TEXT:
+    case TSDataType::STRING:
+    case TSDataType::BLOB:
+    case TSDataType::OBJECT:
+      group = 5;
+      break;
+    default:
+      throw IoTDBException("VariantColumnDecoder: unsupported row type");
+    }
+    groupCounts[group]++;
+  }
+
+  std::vector<bool> seen(6, false);
+  while (buffer.hasRemaining()) {
+    uint8_t groupCode = static_cast<uint8_t>(buffer.getChar());
+    if (groupCode == kEndMarker) {
+      for (int group = 0; group < 6; ++group) {
+        if (groupCounts[group] != 0 && !seen[group]) {
+          throw IoTDBException("VariantColumnDecoder: missing value group " +
+                               std::to_string(group));
+        }
+      }
+      return std::unique_ptr<Column>(new VariantColumn(positionCount, types, nulls, values));
+    }
+    if (groupCode > 5 || seen[groupCode]) {
+      throw IoTDBException("VariantColumnDecoder: invalid or duplicate value group " +
+                           std::to_string(groupCode));
+    }
+    seen[groupCode] = true;
+    int32_t expected = groupCounts[groupCode];
+    for (int32_t row = 0; row < positionCount; ++row) {
+      if (nulls[row]) {
+        continue;
+      }
+      int rowGroup = 0;
+      switch (types[row]) {
+      case TSDataType::BOOLEAN:
+        rowGroup = 0;
+        break;
+      case TSDataType::INT32:
+      case TSDataType::DATE:
+        rowGroup = 1;
+        break;
+      case TSDataType::INT64:
+      case TSDataType::TIMESTAMP:
+        rowGroup = 2;
+        break;
+      case TSDataType::FLOAT:
+        rowGroup = 3;
+        break;
+      case TSDataType::DOUBLE:
+        rowGroup = 4;
+        break;
+      case TSDataType::TEXT:
+      case TSDataType::STRING:
+      case TSDataType::BLOB:
+      case TSDataType::OBJECT:
+        rowGroup = 5;
+        break;
+      default:
+        throw IoTDBException("VariantColumnDecoder: unsupported row type");
+      }
+      if (rowGroup != groupCode) {
+        continue;
+      }
+      Field field(types[row]);
+      switch (groupCode) {
+      case 0:
+        field.boolV = buffer.getBool();
+        break;
+      case 1: {
+        int32_t value = buffer.getInt();
+        field.intV = value;
+        if (types[row] == TSDataType::DATE) {
+          field.dateV = parseIntToDate(value);
+        }
+        break;
+      }
+      case 2:
+        field.longV = buffer.getInt64();
+        break;
+      case 3:
+        field.floatV = buffer.getFloat();
+        break;
+      case 4:
+        field.doubleV = buffer.getDouble();
+        break;
+      case 5: {
+        std::string value = buffer.getString();
+        if (types[row] == TSDataType::OBJECT) {
+          value = formatObjectValue(value);
+        }
+        field.stringV = std::move(value);
+        break;
+      }
+      default:
+        throw IoTDBException("VariantColumnDecoder: invalid value group");
+      }
+      values[row] = std::move(field);
+    }
+    if (expected == 0) {
+      throw IoTDBException("VariantColumnDecoder: unexpected empty value group");
+    }
+  }
+  throw IoTDBException("VariantColumnDecoder: missing end marker");
+}

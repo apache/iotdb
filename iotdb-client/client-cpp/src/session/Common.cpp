@@ -19,11 +19,54 @@
 
 #include "Common.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <iomanip>
+#include <sstream>
 #include <typeinfo>
 
 LogLevelType LOG_LEVEL = LEVEL_WARN;
+
+namespace {
+
+// Parses fixed UTC offsets (+HH:MM, +HHMM). Named time zones are rejected by the caller.
+bool parseFixedOffset(const std::string& zoneId, int32_t& offsetSeconds) {
+  if (zoneId.size() != 5 && zoneId.size() != 6) {
+    return false;
+  }
+  if ((zoneId[0] != '+' && zoneId[0] != '-') || (zoneId.size() == 6 && zoneId[3] != ':')) {
+    return false;
+  }
+  const size_t minuteStart = zoneId.size() == 6 ? 4 : 3;
+  for (size_t i = 1; i < zoneId.size(); ++i) {
+    if (i == 3 && zoneId.size() == 6) {
+      continue;
+    }
+    if (zoneId[i] < '0' || zoneId[i] > '9') {
+      return false;
+    }
+  }
+  const int hours = (zoneId[1] - '0') * 10 + (zoneId[2] - '0');
+  const int minutes = (zoneId[minuteStart] - '0') * 10 + (zoneId[minuteStart + 1] - '0');
+  if (hours > 23 || minutes > 59) {
+    return false;
+  }
+  const int sign = zoneId[0] == '-' ? -1 : 1;
+  offsetSeconds = sign * (hours * 3600 + minutes * 60);
+  return true;
+}
+
+std::string formatUtcOffset(int64_t offsetSeconds) {
+  const char sign = offsetSeconds < 0 ? '-' : '+';
+  const int64_t absoluteOffset = offsetSeconds < 0 ? -offsetSeconds : offsetSeconds;
+  std::ostringstream offset;
+  offset << sign << std::setw(2) << std::setfill('0') << absoluteOffset / 3600 << ":"
+         << std::setw(2) << std::setfill('0') << (absoluteOffset % 3600) / 60;
+  return offset.str();
+}
+
+} // namespace
 
 std::string extractExceptionMessage(const std::exception& exception) {
   const char* what = exception.what();
@@ -59,11 +102,83 @@ std::string getTimePrecision(int32_t timeFactor) {
 
 std::string formatDatetime(const std::string& format, const std::string& precision,
                            int64_t timestamp, const std::string& zoneId) {
-  std::time_t time = static_cast<std::time_t>(timestamp);
-  std::tm* tm = std::localtime(&time);
-  char buffer[80];
-  strftime(buffer, sizeof(buffer), format.c_str(), tm);
-  return std::string(buffer);
+  if (format == "long" || format == "number") {
+    return std::to_string(timestamp);
+  }
+  const int64_t factor = precision == "us" ? 1000000 : precision == "ns" ? 1000000000 : 1000;
+  int64_t seconds = timestamp / factor;
+  int64_t fraction = timestamp % factor;
+  if (fraction < 0) {
+    --seconds;
+    fraction += factor;
+  }
+
+  int32_t offsetSeconds = 0;
+  if (!parseFixedOffset(zoneId, offsetSeconds)) {
+    throw IoTDBException("Unsupported time zone '" + zoneId +
+                         "'. Only fixed UTC offsets like '+08:00' or '+0800' are supported.");
+  }
+  const std::time_t localSeconds = static_cast<std::time_t>(seconds + offsetSeconds);
+  std::tm tmValue{};
+#ifdef _WIN32
+  if (gmtime_s(&tmValue, &localSeconds) != 0) {
+#else
+  if (gmtime_r(&localSeconds, &tmValue) == nullptr) {
+#endif
+    throw IoTDBException("Timestamp is outside the supported time range");
+  }
+
+  char buffer[128] = {};
+  std::string result;
+  if (format == "default" || format == "iso8601") {
+    std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%S", &tmValue);
+    std::ostringstream formatted;
+    formatted << buffer << "."
+              << std::setw(precision == "us"   ? 6
+                           : precision == "ns" ? 9
+                                               : 3)
+              << std::setfill('0') << fraction;
+    formatted << formatUtcOffset(offsetSeconds);
+    result = formatted.str();
+  } else {
+    std::strftime(buffer, sizeof(buffer), format.c_str(), &tmValue);
+    result = buffer;
+  }
+
+  return result;
+}
+
+std::string formatBlobValue(const std::string& value) {
+  static const char* hex = "0123456789abcdef";
+  std::string result = "0x";
+  result.reserve(2 + value.size() * 2);
+  for (unsigned char byte : value) {
+    result.push_back(hex[byte >> 4]);
+    result.push_back(hex[byte & 0x0f]);
+  }
+  return result;
+}
+
+std::string formatObjectValue(const std::string& value) {
+  if (value.size() < sizeof(int64_t)) {
+    throw IoTDBException("OBJECT value is missing its length descriptor");
+  }
+  uint64_t length = 0;
+  for (size_t i = 0; i < sizeof(int64_t); ++i) {
+    length = (length << 8) | static_cast<unsigned char>(value[i]);
+  }
+  std::ostringstream formatted;
+  formatted << "(Object) ";
+  if (length < 1024) {
+    formatted << length << " B";
+  } else if (length < 1024 * 1024) {
+    formatted << std::fixed << std::setprecision(2) << length / 1024.0 << " KB";
+  } else if (length < 1024ULL * 1024 * 1024) {
+    formatted << std::fixed << std::setprecision(2) << length / (1024.0 * 1024) << " MB";
+  } else {
+    formatted << std::fixed << std::setprecision(2) << length / (1024.0 * 1024 * 1024) << " GB";
+  }
+  return formatted.str();
 }
 
 std::tm convertToTimestamp(int64_t value, int32_t timeFactor) {
@@ -94,6 +209,8 @@ TSDataType::TSDataType getDataTypeByStr(const std::string& typeStr) {
     return TSDataType::STRING;
   if (typeStr == "OBJECT")
     return TSDataType::OBJECT;
+  if (typeStr == "VARIANT")
+    return TSDataType::VARIANT;
   return TSDataType::UNKNOWN;
 }
 
@@ -174,7 +291,11 @@ char MyStringBuffer::getChar() {
 }
 
 bool MyStringBuffer::getBool() {
-  return getChar() == 1;
+  char value = getChar();
+  if (value != 0 && value != 1) {
+    throw IoTDBException("MyStringBuffer::getBool: invalid boolean value");
+  }
+  return value == 1;
 }
 
 std::string MyStringBuffer::getString() {

@@ -82,6 +82,22 @@ class Tablet(object):
             self.__values = values
             self.__timestamps = timestamps
 
+        unsupported_types = {
+            TSDataType.OBJECT,
+            TSDataType.VARIANT,
+        }
+        if any(data_type in unsupported_types for data_type in data_types):
+            raise RuntimeError(
+                "Unsupported data type for Tablet insertion: "
+                + str(
+                    next(
+                        data_type
+                        for data_type in data_types
+                        if data_type in unsupported_types
+                    )
+                )
+            )
+
         self.__insert_target_name = insert_target_name
         self.__measurements = column_names
         self.__data_types = data_types

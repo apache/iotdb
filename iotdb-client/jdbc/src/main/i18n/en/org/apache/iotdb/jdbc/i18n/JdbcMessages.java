@@ -151,7 +151,6 @@ public final class JdbcMessages {
   public static final String CLOSE_CONNECTING_ERROR =
       "Error occurs when connecting to server for close operation ";
   public static final String GET_METADATA_ERROR = "get meta data error: {}";
-
   // IoTDBConnection
   public static final String INPUT_URL_NULL = "Input url cannot be null";
   public static final String NOT_SUPPORT_IS_WRAPPER_FOR = "Does not support isWrapperFor";

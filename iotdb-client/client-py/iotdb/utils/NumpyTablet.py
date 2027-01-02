@@ -84,6 +84,10 @@ class NumpyTablet(object):
         if timestamps.dtype != TSDataType.INT64.np_dtype():
             timestamps = timestamps.astype(TSDataType.INT64.np_dtype())
         for i, data_type in enumerate(data_types):
+            if data_type in (TSDataType.OBJECT, TSDataType.VARIANT):
+                raise RuntimeError(
+                    "Unsupported data type for NumpyTablet insertion: " + str(data_type)
+                )
             column = values[i]
             dtype = data_type.np_dtype()
             if data_type == TSDataType.BLOB and column.dtype.kind in "OV":

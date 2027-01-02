@@ -33,18 +33,43 @@ final class TypeServices {
       type ->
           switch (type.getTypeEnum()) {
             case BOOLEAN ->
-                (dataSet, columnIndex, field) -> field.setBoolV(dataSet.getBoolean(columnIndex));
+                (dataSet, columnIndex, field) -> {
+                  field.setBoolV(dataSet.getBoolean(columnIndex));
+                  return field;
+                };
             case INT32, DATE ->
-                (dataSet, columnIndex, field) -> field.setIntV(dataSet.getInt(columnIndex));
+                (dataSet, columnIndex, field) -> {
+                  field.setIntV(dataSet.getInt(columnIndex));
+                  return field;
+                };
             case INT64, TIMESTAMP ->
-                (dataSet, columnIndex, field) -> field.setLongV(dataSet.getLong(columnIndex));
+                (dataSet, columnIndex, field) -> {
+                  field.setLongV(dataSet.getLong(columnIndex));
+                  return field;
+                };
             case FLOAT ->
-                (dataSet, columnIndex, field) -> field.setFloatV(dataSet.getFloat(columnIndex));
+                (dataSet, columnIndex, field) -> {
+                  field.setFloatV(dataSet.getFloat(columnIndex));
+                  return field;
+                };
             case DOUBLE ->
-                (dataSet, columnIndex, field) -> field.setDoubleV(dataSet.getDouble(columnIndex));
+                (dataSet, columnIndex, field) -> {
+                  field.setDoubleV(dataSet.getDouble(columnIndex));
+                  return field;
+                };
             case TEXT, BLOB, STRING, OBJECT ->
-                (dataSet, columnIndex, field) -> field.setBinaryV(dataSet.getBinary(columnIndex));
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
+                (dataSet, columnIndex, field) -> {
+                  field.setBinaryV(dataSet.getBinary(columnIndex));
+                  return field;
+                };
+            case VARIANT ->
+                (dataSet, columnIndex, field) -> {
+                  var value = dataSet.getVariant(columnIndex);
+                  Field variantField = new Field(value.getDataType());
+                  Field.setTsPrimitiveValue(value, variantField);
+                  return variantField;
+                };
+            case ROW, UNKNOWN, VECTOR ->
                 (dataSet, columnIndex, field) -> {
                   throw new UnSupportedDataTypeException(
                       String.format(
@@ -62,7 +87,7 @@ final class TypeServices {
   @FunctionalInterface
   interface FieldValueReader {
 
-    void read(IoTDBRpcDataSet dataSet, int columnIndex, Field field)
+    Field read(IoTDBRpcDataSet dataSet, int columnIndex, Field field)
         throws StatementExecutionException;
   }
 }

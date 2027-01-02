@@ -247,8 +247,12 @@ public class QueryDataSetHandler {
       List<Object> targetColumnList,
       Column column) {
     String dataTypeName = dataTypes != null ? dataTypes.get(colIndex) : null;
+    if (TSDataType.VARIANT.name().equals(dataTypeName)) {
+      dataTypeName = column.getTsPrimitiveType(rowIndex).getDataType().name();
+    }
 
-    if (TSDataType.TEXT.name().equals(dataTypeName)) {
+    if (TSDataType.TEXT.name().equals(dataTypeName)
+        || TSDataType.STRING.name().equals(dataTypeName)) {
       targetColumnList.add(column.getBinary(rowIndex).getStringValue(TSFileConfig.STRING_CHARSET));
     } else if (TSDataType.DATE.name().equals(dataTypeName)) {
       int intValue = column.getInt(rowIndex);
@@ -256,6 +260,9 @@ public class QueryDataSetHandler {
     } else if (TSDataType.BLOB.name().equals(dataTypeName)) {
       byte[] v = column.getBinary(rowIndex).getValues();
       targetColumnList.add(BytesUtils.parseBlobByteArrayToString(v));
+    } else if (TSDataType.OBJECT.name().equals(dataTypeName)) {
+      targetColumnList.add(
+          BytesUtils.parseObjectByteArrayToString(column.getBinary(rowIndex).getValues()));
     } else {
       targetColumnList.add(
           column.getDataType().equals(TSDataType.TEXT)

@@ -69,6 +69,7 @@ public final class RpcMessages {
   public static final String CANNOT_READ_FLOAT_FROM_TIME_COLUMN = "无法从时间列读取 float 值";
   public static final String CANNOT_READ_INT32_FROM_TIME_COLUMN = "无法从时间列读取 int32 值";
   public static final String CANNOT_READ_BINARY_FROM_TIME_COLUMN = "无法从时间列读取 binary 值";
+  public static final String CANNOT_READ_VARIANT_FROM_TIME_COLUMN_A47B670D = "无法从时间列读取 variant 值";
   public static final String CANNOT_CLOSE_DATASET = "无法关闭数据集，网络连接异常：{} ";
 
   // RpcUtils
@@ -141,4 +142,6 @@ public final class RpcMessages {
   public static final String EXCEPTION_SERIALIZED_FRAME_SIZE_IS_AT_LEAST_ARG_BYTES_EXCEEDING_THE_CONFIGURED_THRIFT_MAX_FRAME_SIZE_OF_ARG_BYTES_TO_ARG_7EF64898 =
       "序列化帧大小至少为 %d 字节，超过配置的 Thrift 最大帧大小 %d 字节，目标地址为 %s。";
 
+  public static final String EXCEPTION_CANNOT_READ_VARIANT_FROM_A_COLUMN_OF_TYPE_ARG_EDA6D907 =
+      "无法从 %s 类型的列读取 VARIANT。";
 }

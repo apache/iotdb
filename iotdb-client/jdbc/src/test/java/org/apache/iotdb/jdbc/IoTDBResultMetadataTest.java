@@ -193,6 +193,20 @@ public class IoTDBResultMetadataTest {
   }
 
   @Test
+  public void testVariantColumnMetadata() throws SQLException {
+    metadata =
+        new IoTDBResultMetadata(
+            false, null, "QUERY", Arrays.asList("value"), Arrays.asList("VARIANT"), true);
+
+    assertEquals(Types.OTHER, metadata.getColumnType(1));
+    assertEquals("VARIANT", metadata.getColumnTypeName(1));
+    assertEquals(
+        org.apache.tsfile.utils.TsPrimitiveType.class.getName(), metadata.getColumnClassName(1));
+    assertEquals(Integer.MAX_VALUE, metadata.getPrecision(1));
+    assertEquals(0, metadata.getScale(1));
+  }
+
+  @Test
   public void testMetadataColumnMethodsRejectInvalidIndex() throws SQLException {
     metadata =
         new IoTDBResultMetadata(

@@ -32,6 +32,7 @@ import org.apache.tsfile.read.common.Field;
 import org.apache.tsfile.read.common.RowRecord;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.TsPrimitiveType;
 
 import java.nio.ByteBuffer;
 import java.sql.Timestamp;
@@ -253,9 +254,10 @@ public class SessionDataSet implements ISessionDataSet {
       if (!ioTDBRpcDataSet.isNull(columnIndex)) {
         TSDataType dataType = ioTDBRpcDataSet.getDataType(columnIndex);
         field = new Field(dataType);
-        TypeServices.FIELD_VALUE_READER_SERVICE
-            .call(Type.fromTsDataType(dataType))
-            .read(ioTDBRpcDataSet, columnIndex, field);
+        field =
+            TypeServices.FIELD_VALUE_READER_SERVICE
+                .call(Type.fromTsDataType(dataType))
+                .read(ioTDBRpcDataSet, columnIndex, field);
       } else {
         field = new Field(null);
       }
@@ -362,6 +364,14 @@ public class SessionDataSet implements ISessionDataSet {
       return ioTDBRpcDataSet.getObject(columnName);
     }
 
+    public TsPrimitiveType getVariant(int columnIndex) throws StatementExecutionException {
+      return ioTDBRpcDataSet.getVariant(columnIndex);
+    }
+
+    public TsPrimitiveType getVariant(String columnName) throws StatementExecutionException {
+      return ioTDBRpcDataSet.getVariant(columnName);
+    }
+
     public String getString(int columnIndex) throws StatementExecutionException {
       return ioTDBRpcDataSet.getString(columnIndex);
     }
@@ -387,7 +397,7 @@ public class SessionDataSet implements ISessionDataSet {
     }
 
     public Binary getBlob(int columnIndex) throws StatementExecutionException {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(columnIndex);
+      final TSDataType dataType = ioTDBRpcDataSet.getRowDataType(columnIndex);
       if (dataType == null) {
         return null;
       }
@@ -399,7 +409,7 @@ public class SessionDataSet implements ISessionDataSet {
     }
 
     public Binary getBlob(String columnName) throws StatementExecutionException {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(columnName);
+      final TSDataType dataType = ioTDBRpcDataSet.getRowDataType(columnName);
       if (dataType == null) {
         return null;
       }

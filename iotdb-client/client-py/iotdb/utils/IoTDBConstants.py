@@ -32,6 +32,8 @@ class TSDataType(IntEnum):
     DATE = 9
     BLOB = 10
     STRING = 11
+    OBJECT = 12
+    VARIANT = 13
 
     def np_dtype(self):
         return {
@@ -45,6 +47,8 @@ class TSDataType(IntEnum):
             TSDataType.DATE: date,
             TSDataType.BLOB: bytes,
             TSDataType.STRING: str,
+            TSDataType.OBJECT: object,
+            TSDataType.VARIANT: object,
         }[self]
 
 

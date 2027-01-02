@@ -88,8 +88,9 @@ final class TypeServices {
             case DATE ->
                 (actualType, column, position, timeFactor) ->
                     DateUtils.formatDate(actualType.getInt(column, position));
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
-                (actualType, column, position, timeFactor) -> null;
+            case VARIANT ->
+                (actualType, column, position, timeFactor) -> column.getTsPrimitiveType(position);
+            case ROW, UNKNOWN, VECTOR -> (actualType, column, position, timeFactor) -> null;
           };
 
   static final TypeService<RpcStringReader> RPC_STRING_READER_SERVICE =
@@ -130,9 +131,23 @@ final class TypeServices {
             case DATE ->
                 (actualType, column, position, timeFormat, timePrecision, zoneId) ->
                     DateUtils.formatDate(actualType.getInt(column, position));
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT -> TypeServices::readVariantString;
+            case ROW, UNKNOWN, VECTOR ->
                 (actualType, column, position, timeFormat, timePrecision, zoneId) -> null;
           };
+
+  private static String readVariantString(
+      Type type,
+      Column column,
+      int position,
+      String timeFormat,
+      String timePrecision,
+      ZoneId zoneId) {
+    Type rowType = Type.fromTsDataType(column.getTsPrimitiveType(position).getDataType());
+    return RPC_STRING_READER_SERVICE
+        .call(rowType)
+        .read(rowType, column, position, timeFormat, timePrecision, zoneId);
+  }
 
   static {
     JDBC_STRING_READER_SERVICE.check();

@@ -79,6 +79,8 @@ public:
   Optional<int64_t> getTimestamp(const std::string& columnName);
   Optional<IoTDBDate> getDateByIndex(int32_t columnIndex);
   Optional<IoTDBDate> getDate(const std::string& columnName);
+  const Field& getVariantByIndex(int32_t columnIndex);
+  const Field& getVariant(const std::string& columnName);
 
   TSDataType::TSDataType getDataTypeByIndex(int32_t columnIndex);
   TSDataType::TSDataType getDataType(const std::string& columnName);
@@ -105,6 +107,7 @@ private:
   int32_t getTsBlockColumnIndexForColumnIndex(int32_t columnIndex);
   void checkRecord();
   TSDataType::TSDataType getDataTypeByTsBlockColumnIndex(int32_t tsBlockColumnIndex);
+  const Field& getVariantFieldByTsBlockColumnIndex(int32_t tsBlockColumnIndex);
   Optional<bool> getBooleanByTsBlockColumnIndex(int32_t tsBlockColumnIndex);
   std::string getStringByTsBlockColumnIndexAndDataType(int32_t index,
                                                        TSDataType::TSDataType tsDataType);

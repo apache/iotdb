@@ -33,6 +33,7 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.external.commons.lang3.ObjectUtils;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.DateUtils;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -433,7 +434,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public Blob getBlob(int arg0) throws SQLException {
     checkOpen();
     try {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(arg0);
+      final TSDataType dataType = ioTDBRpcDataSet.getRowDataType(arg0);
       if (dataType == null) {
         return null;
       }
@@ -441,7 +442,6 @@ public class IoTDBJDBCResultSet implements ResultSet {
       if (dataType.equals(TSDataType.OBJECT)) {
         throw new SQLException(OBJECT_ERR_MSG);
       }
-
       Binary binary = ioTDBRpcDataSet.getBinary(arg0);
       if (ObjectUtils.isNotEmpty(binary)) {
         return new SerialBlob(binary.getValues());
@@ -456,7 +456,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public Blob getBlob(String arg0) throws SQLException {
     checkOpen();
     try {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(arg0);
+      final TSDataType dataType = ioTDBRpcDataSet.getRowDataType(arg0);
       if (dataType == null) {
         return null;
       }
@@ -464,7 +464,6 @@ public class IoTDBJDBCResultSet implements ResultSet {
       if (dataType.equals(TSDataType.OBJECT)) {
         throw new SQLException(OBJECT_ERR_MSG);
       }
-
       Binary binary = ioTDBRpcDataSet.getBinary(arg0);
       if (ObjectUtils.isNotEmpty(binary)) {
         return new SerialBlob(binary.getValues());
@@ -509,7 +508,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public byte[] getBytes(int columnIndex) throws SQLException {
     checkOpen();
     try {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(columnIndex);
+      final TSDataType dataType = ioTDBRpcDataSet.getRowDataType(columnIndex);
       if (dataType == null) {
         return null;
       }
@@ -532,7 +531,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public byte[] getBytes(String columnName) throws SQLException {
     checkOpen();
     try {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(columnName);
+      final TSDataType dataType = ioTDBRpcDataSet.getRowDataType(columnName);
       if (dataType == null) {
         return null;
       }
@@ -781,6 +780,9 @@ public class IoTDBJDBCResultSet implements ResultSet {
     checkOpen();
     try {
       ioTDBRpcDataSet.findColumnNameByIndex(columnIndex);
+      if (ioTDBRpcDataSet.getDataType(columnIndex) == TSDataType.VARIANT) {
+        return ioTDBRpcDataSet.getVariant(columnIndex);
+      }
       return ioTDBRpcDataSet.getObject(columnIndex);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());
@@ -812,7 +814,14 @@ public class IoTDBJDBCResultSet implements ResultSet {
     try {
       // Rejects a bad index before getDataType fails on it with an unchecked exception
       ioTDBRpcDataSet.findColumnNameByIndex(columnIndex);
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(columnIndex);
+      TSDataType dataType = ioTDBRpcDataSet.getDataType(columnIndex);
+      if (dataType == TSDataType.VARIANT) {
+        TsPrimitiveType cell = ioTDBRpcDataSet.getVariant(columnIndex);
+        if (cell == null || type == TsPrimitiveType.class) {
+          return type.cast(cell);
+        }
+        dataType = cell.getDataType();
+      }
       final Object value;
       if (type == String.class) {
         value = ioTDBRpcDataSet.getString(columnIndex);
@@ -1557,6 +1566,9 @@ public class IoTDBJDBCResultSet implements ResultSet {
 
   protected Object getObjectByName(String columnName) throws SQLException {
     try {
+      if (ioTDBRpcDataSet.getDataType(columnName) == TSDataType.VARIANT) {
+        return ioTDBRpcDataSet.getVariant(columnName);
+      }
       return ioTDBRpcDataSet.getObject(columnName);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());

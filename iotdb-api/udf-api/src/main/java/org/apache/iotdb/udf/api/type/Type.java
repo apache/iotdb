@@ -22,6 +22,7 @@ package org.apache.iotdb.udf.api.type;
 import org.apache.iotdb.udf.api.i18n.UdfApiMessages;
 
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.TsPrimitiveType;
 
 import java.time.LocalDate;
 import java.util.Arrays;
@@ -61,7 +62,10 @@ public enum Type {
   STRING((byte) 11),
 
   /* OBJECT */
-  OBJECT((byte) 12);
+  OBJECT((byte) 12),
+
+  /* VARIANT */
+  VARIANT((byte) 13);
 
   private final byte dataType;
 
@@ -103,6 +107,8 @@ public enum Type {
       case STRING:
       case TEXT:
         return o instanceof String;
+      case VARIANT:
+        return o instanceof TsPrimitiveType;
       default:
         return false;
     }
@@ -110,7 +116,7 @@ public enum Type {
 
   public static List<Type> allTypes() {
     return Arrays.asList(
-        BOOLEAN, INT32, INT64, FLOAT, DOUBLE, TEXT, TIMESTAMP, DATE, BLOB, STRING, OBJECT);
+        BOOLEAN, INT32, INT64, FLOAT, DOUBLE, TEXT, TIMESTAMP, DATE, BLOB, STRING, OBJECT, VARIANT);
   }
 
   public static List<Type> numericTypes() {

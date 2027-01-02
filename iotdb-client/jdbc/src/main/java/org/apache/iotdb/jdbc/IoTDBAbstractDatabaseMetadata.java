@@ -482,6 +482,7 @@ public abstract class IoTDBAbstractDatabaseMetadata implements DatabaseMetaData 
       case DATE:
         return Types.DATE;
       case OBJECT:
+      case "VARIANT":
         // Database-specific: getObject() describes the value instead of returning it
         return Types.OTHER;
       default:
