@@ -463,3 +463,14 @@ IoTDB's source or binary distributions; they are under their own licence, and us
 obtain and install them separately (see iotdb-core/ainode/README.md).
 
 --------------------------------------------------------------------------------
+
+The following file includes code modified from the Airlift Units 1.7 project.
+
+./iotdb-core/calc-commons/src/main/java/org/apache/iotdb/calc/utils/Duration.java
+
+Airlift Units is open source software licensed under the Apache License 2.0
+Project page: https://github.com/airlift/units
+License: https://www.apache.org/licenses/LICENSE-2.0
+Copyright 2010 Proofpoint, Inc.
+
+--------------------------------------------------------------------------------

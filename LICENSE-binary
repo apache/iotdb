@@ -226,7 +226,6 @@ com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-json-provider:2.21.10
 com.fasterxml.jackson.module:jackson-module-jakarta-xmlbind-annotations:2.21.10
 com.github.moquette-io.moquette:moquette-broker:v0.18.1
 commons-cli:commons-cli:1.5.0
-io.airlift:units:1.7
 io.netty:netty-buffer:4.1.142.Final
 io.netty:netty-codec:4.1.142.Final
 io.netty:netty-codec-http:4.1.142.Final

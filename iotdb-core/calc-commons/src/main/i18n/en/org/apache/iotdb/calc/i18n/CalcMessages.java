@@ -647,4 +647,28 @@ public final class CalcMessages {
 
   public static final String EXCEPTION_SCALAR_SUB_QUERY_DOES_NOT_HAVE_OUTPUT_E64DBE29 =
       "Scalar sub-query does not have output.";
+
+  public static final String EXCEPTION_VALUE_IS_INFINITE_ARG_DB0E292D = "value is infinite: %s";
+
+  public static final String EXCEPTION_VALUE_IS_NOT_A_NUMBER_42D13442 = "value is not a number";
+
+  public static final String EXCEPTION_VALUE_IS_NEGATIVE_ARG_49946666 = "value is negative: %s";
+
+  public static final String EXCEPTION_UNIT_IS_NULL_3EAFCD16 = "unit is null";
+
+  public static final String EXCEPTION_TIMEUNIT_IS_NULL_CF79AB32 = "timeUnit is null";
+
+  public static final String EXCEPTION_VALUE_ARG_ARG_IS_TOO_LARGE_TO_BE_REPRESENTED_IN_REQUESTED_UNIT_ARG_AS_A_LONG_ECD33ABE = "value %s %s is too large to be represented in requested unit %s as a long";
+
+  public static final String EXCEPTION_DURATION_IS_NULL_BE0D64C6 = "duration is null";
+
+  public static final String EXCEPTION_DURATION_IS_EMPTY_3F895C12 = "duration is empty";
+
+  public static final String EXCEPTION_DURATION_IS_NOT_A_VALID_DATA_DURATION_STRING_ARG_9E7F39B8 = "duration is not a valid data duration string: %s";
+
+  public static final String EXCEPTION_TIMEUNITSTRING_IS_NULL_0281A873 = "timeUnitString is null";
+
+  public static final String EXCEPTION_UNKNOWN_TIME_UNIT_ARG_F064AF1C = "Unknown time unit: %s";
+
+  public static final String EXCEPTION_UNSUPPORTED_TIME_UNIT_ARG_1721CE4A = "Unsupported time unit %s";
 }

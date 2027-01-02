@@ -22,6 +22,7 @@ package org.apache.iotdb.db.queryengine.plan.relational.planner.iterative;
 import org.apache.iotdb.calc.plan.relational.utils.matching.Capture;
 import org.apache.iotdb.calc.plan.relational.utils.matching.Match;
 import org.apache.iotdb.calc.plan.relational.utils.matching.Pattern;
+import org.apache.iotdb.calc.utils.Duration;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
@@ -37,7 +38,6 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.Ada
 import org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.PlanOptimizer;
 import org.apache.iotdb.session.Session;
 
-import io.airlift.units.Duration;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
 import org.slf4j.Logger;

@@ -21,6 +21,7 @@ package org.apache.iotdb.db.queryengine.execution.schedule.task;
 
 import org.apache.iotdb.calc.execution.schedule.queue.ID;
 import org.apache.iotdb.calc.execution.schedule.queue.IDIndexedAccessible;
+import org.apache.iotdb.calc.utils.Duration;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.common.PlanFragmentId;
 import org.apache.iotdb.db.queryengine.common.QueryId;
@@ -33,7 +34,6 @@ import org.apache.iotdb.db.queryengine.execution.schedule.ExecutionContext;
 import org.apache.iotdb.db.queryengine.execution.schedule.queue.multilevelqueue.DriverTaskHandle;
 import org.apache.iotdb.db.queryengine.execution.schedule.queue.multilevelqueue.Priority;
 
-import io.airlift.units.Duration;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.SettableFuture;
 

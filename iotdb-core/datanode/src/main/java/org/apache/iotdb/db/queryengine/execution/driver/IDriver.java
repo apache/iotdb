@@ -19,11 +19,11 @@
 
 package org.apache.iotdb.db.queryengine.execution.driver;
 
+import org.apache.iotdb.calc.utils.Duration;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.execution.exchange.sink.ISink;
 import org.apache.iotdb.db.queryengine.execution.schedule.task.DriverTaskId;
 
-import io.airlift.units.Duration;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 
 /**

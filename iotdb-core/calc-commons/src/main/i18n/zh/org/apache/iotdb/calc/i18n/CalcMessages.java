@@ -620,4 +620,28 @@ public final class CalcMessages {
 
   public static final String EXCEPTION_SCALAR_SUB_QUERY_DOES_NOT_HAVE_OUTPUT_E64DBE29 =
       "标量子查询没有输出。";
+
+  public static final String EXCEPTION_VALUE_IS_INFINITE_ARG_DB0E292D = "值为无穷大：%s";
+
+  public static final String EXCEPTION_VALUE_IS_NOT_A_NUMBER_42D13442 = "值不是数字";
+
+  public static final String EXCEPTION_VALUE_IS_NEGATIVE_ARG_49946666 = "值为负数：%s";
+
+  public static final String EXCEPTION_UNIT_IS_NULL_3EAFCD16 = "unit 不能为 null";
+
+  public static final String EXCEPTION_TIMEUNIT_IS_NULL_CF79AB32 = "timeUnit 不能为 null";
+
+  public static final String EXCEPTION_VALUE_ARG_ARG_IS_TOO_LARGE_TO_BE_REPRESENTED_IN_REQUESTED_UNIT_ARG_AS_A_LONG_ECD33ABE = "值 %s %s 过大，无法以指定单位 %s 表示为 long 类型";
+
+  public static final String EXCEPTION_DURATION_IS_NULL_BE0D64C6 = "duration 不能为 null";
+
+  public static final String EXCEPTION_DURATION_IS_EMPTY_3F895C12 = "duration 不能为空字符串";
+
+  public static final String EXCEPTION_DURATION_IS_NOT_A_VALID_DATA_DURATION_STRING_ARG_9E7F39B8 = "无效的时长字符串：%s";
+
+  public static final String EXCEPTION_TIMEUNITSTRING_IS_NULL_0281A873 = "timeUnitString 不能为 null";
+
+  public static final String EXCEPTION_UNKNOWN_TIME_UNIT_ARG_F064AF1C = "未知的时间单位：%s";
+
+  public static final String EXCEPTION_UNSUPPORTED_TIME_UNIT_ARG_1721CE4A = "不支持的时间单位：%s";
 }
