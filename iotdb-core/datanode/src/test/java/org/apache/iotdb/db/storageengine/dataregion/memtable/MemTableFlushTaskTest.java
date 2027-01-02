@@ -329,6 +329,65 @@ public class MemTableFlushTaskTest {
   }
 
   @Test
+  public void testAlignedFlushSparseColumnsWithoutAllNullRowsSkipsColumnMapping() {
+    TrackingAlignedWritableMemChunk memChunk = createTrackingAlignedMemChunk();
+    memChunk.putAlignedRow(1, new Object[] {1, null});
+    memChunk.putAlignedRow(2, new Object[] {null, 2L});
+    memChunk.sortTvListForFlush();
+
+    BlockingQueue<Object> ioTaskQueue = new LinkedBlockingQueue<>();
+    memChunk.encodeWorkingAlignedTVList(ioTaskQueue, 100, 100, true);
+
+    assertFalse(memChunk.isColumnMappingBuilt());
+    assertFalse(ioTaskQueue.isEmpty());
+  }
+
+  @Test
+  public void testNonAlignedFlushIndexedListKeepsLastDuplicate() throws Exception {
+    IMeasurementSchema schema = new MeasurementSchema("s0", TSDataType.INT64, TSEncoding.PLAIN);
+    WritableMemChunk memChunk = new WritableMemChunk(schema);
+    String file = TestConstant.OUTPUT_DATA_DIR.concat("indexedNonAlignedFlush.tsfile");
+    try {
+      memChunk.putLong(1, 10L);
+      memChunk.putLong(2, 20L);
+      memChunk.putLong(2, 21L);
+      memChunk.putLong(3, 30L);
+      memChunk.sortTvListForFlush();
+
+      BlockingQueue<Object> ioTaskQueue = new LinkedBlockingQueue<>();
+      memChunk.encodeWorkingTVList(ioTaskQueue, 100, 100);
+      try (TsFileIOWriter tsFileWriter = new TsFileIOWriter(new File(file))) {
+        tsFileWriter.startChunkGroup(IDeviceID.Factory.DEFAULT_FACTORY.create("root.d"));
+        Object task;
+        while ((task = ioTaskQueue.poll()) != null) {
+          ((IChunkWriter) task).writeToFileWriter(tsFileWriter);
+        }
+        tsFileWriter.endChunkGroup();
+        tsFileWriter.endFile();
+      }
+
+      try (TsFileSequenceReader sequenceReader = new TsFileSequenceReader(file);
+          TsFileReader fileReader = new TsFileReader(sequenceReader)) {
+        QueryDataSet dataSet =
+            fileReader.query(
+                QueryExpression.create(Arrays.asList(new Path("root.d", "s0", false)), null));
+        RowRecord row = dataSet.next();
+        assertEquals(1, row.getTimestamp());
+        assertEquals(10L, row.getFields().get(0).getLongV());
+        row = dataSet.next();
+        assertEquals(2, row.getTimestamp());
+        assertEquals(21L, row.getFields().get(0).getLongV());
+        row = dataSet.next();
+        assertEquals(3, row.getTimestamp());
+        assertEquals(30L, row.getFields().get(0).getLongV());
+        assertFalse(dataSet.hasNext());
+      }
+    } finally {
+      memChunk.release();
+    }
+  }
+
+  @Test
   public void testAlignedFlushMergesDuplicateTimestampsUsingLastNonNullValue() throws Exception {
     checkAlignedFlushMergesDuplicateTimestamps(false);
   }

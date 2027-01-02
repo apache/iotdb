@@ -684,6 +684,54 @@ public class AlignedTVListTest {
     Assert.assertEquals(times.length, tvList.rowCount());
   }
 
+  @Test
+  public void testPrecomputedBinaryBytesMatchPerValueAccounting() {
+    long[] times = new long[] {10, 20, 30, 40, 50};
+    Binary[] values =
+        new Binary[] {
+          new Binary("aaaa", TSFileConfig.STRING_CHARSET),
+          new Binary("bb", TSFileConfig.STRING_CHARSET),
+          new Binary("c", TSFileConfig.STRING_CHARSET),
+          new Binary("dddddd", TSFileConfig.STRING_CHARSET),
+          new Binary("eeeee", TSFileConfig.STRING_CHARSET)
+        };
+    BitMap[] bitMaps = new BitMap[] {new BitMap(times.length)};
+    bitMaps[0].mark(1);
+    TSStatus[] results = new TSStatus[times.length];
+    results[3] = new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
+
+    // The reference path scans the column while appending.
+    AlignedTVList scanned = AlignedTVList.newAlignedList(new ArrayList<>(List.of(TSDataType.TEXT)));
+    long[] scannedBytes =
+        scanned.computeAppendedBinaryBytes(
+            new Object[] {values}, bitMaps, null, 0, times.length, results);
+    scanned.putAlignedValuesWithMemoryDelta(
+        times, new Object[] {values}, bitMaps, null, 0, times.length, results, null, scannedBytes);
+    long expected =
+        MemUtils.getBinarySize(values[0])
+            + MemUtils.getBinarySize(values[2])
+            + MemUtils.getBinarySize(values[4]);
+
+    Assert.assertEquals(1, scannedBytes.length);
+    Assert.assertEquals(expected, scannedBytes[0]);
+    Assert.assertEquals(expected, scanned.memoryBinaryChunkSize[0]);
+
+    // The same pass driven by the caller must add the identical retained payload bytes.
+    AlignedTVList shared = AlignedTVList.newAlignedList(new ArrayList<>(List.of(TSDataType.TEXT)));
+    long[] sharedBytes =
+        shared.computeAppendedBinaryBytes(
+            new Object[] {values}, bitMaps, null, 0, times.length, results);
+    shared.putAlignedValuesWithMemoryDelta(
+        times, new Object[] {values}, bitMaps, null, 0, times.length, results, null, sharedBytes);
+
+    Assert.assertEquals(expected, shared.memoryBinaryChunkSize[0]);
+    // Marked and failed cells are stored as null but remain rows.
+    Assert.assertNull(shared.getBinaryByValueIndex(1, 0));
+    Assert.assertNull(shared.getBinaryByValueIndex(3, 0));
+    Assert.assertEquals(values[2], shared.getBinaryByValueIndex(2, 0));
+    Assert.assertEquals(times.length, shared.rowCount());
+  }
+
   // Equal endpoints with a different interior timestamp must append because every timestamp is
   // checked before selecting the in-place path.
   @Test
@@ -763,6 +811,85 @@ public class AlignedTVListTest {
     tvList.putAlignedValues(times, values, bitMaps, 0, ARRAY_SIZE, results);
 
     Assert.assertNull(tvList.getBitMaps());
+  }
+
+  @Test
+  public void testAllNullBitmapRangeDoesNotMaterializeValuesOrOverwriteExistingBlock() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(
+            new ArrayList<>(Arrays.asList(TSDataType.INT64, TSDataType.INT64)));
+    // Fill a full block first so the target arrays and bitmap exist.
+    long[] times = new long[ARRAY_SIZE];
+    long[][] values = new long[2][ARRAY_SIZE];
+    for (int i = 0; i < ARRAY_SIZE; i++) {
+      times[i] = i;
+      values[0][i] = i + 100L;
+      values[1][i] = i + 200L;
+    }
+    tvList.putAlignedValues(times, values, null, 0, ARRAY_SIZE, null);
+
+    // Append a range where every row is marked null: no value should be copied and no value
+    // array should be materialized for the partially written column.
+    int nullRows = 10;
+    long[] nullTimes = new long[nullRows];
+    long[][] nullValues = new long[2][nullRows];
+    BitMap[] nullBitMaps = {new BitMap(nullRows), new BitMap(nullRows)};
+    for (int i = 0; i < nullRows; i++) {
+      nullTimes[i] = ARRAY_SIZE + i;
+      nullBitMaps[0].mark(i);
+      nullBitMaps[1].mark(i);
+    }
+    tvList.putAlignedValues(nullTimes, nullValues, nullBitMaps, 0, nullRows, null);
+
+    Assert.assertEquals(ARRAY_SIZE + nullRows, tvList.rowCount());
+    Assert.assertNull(tvList.getValues().get(0).get(1));
+    Assert.assertNull(tvList.getValues().get(1).get(1));
+    Assert.assertNull(tvList.getBitMaps());
+    for (int i = 0; i < nullRows; i++) {
+      Assert.assertTrue(tvList.isNullValue(ARRAY_SIZE + i, 0));
+      Assert.assertTrue(tvList.isNullValue(ARRAY_SIZE + i, 1));
+    }
+    // Existing rows keep their values and bitmap bits.
+    for (int i = 0; i < ARRAY_SIZE; i++) {
+      Assert.assertFalse(tvList.isNullValue(i, 0));
+      Assert.assertEquals(i + 100L, tvList.getLongByValueIndex(i, 0));
+    }
+  }
+
+  @Test
+  public void testMixedBitmapRangeAfterExistingDataKeepsNonNullValues() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(new ArrayList<>(Arrays.asList(TSDataType.INT64)));
+    long[] times = new long[ARRAY_SIZE];
+    long[][] values = new long[1][ARRAY_SIZE];
+    for (int i = 0; i < ARRAY_SIZE; i++) {
+      times[i] = i;
+      values[0][i] = i;
+    }
+    tvList.putAlignedValues(times, values, null, 0, ARRAY_SIZE, null);
+
+    int appendedRows = 20;
+    long[] appendedTimes = new long[appendedRows];
+    long[][] appendedValues = new long[1][appendedRows];
+    BitMap[] bitMaps = {new BitMap(appendedRows)};
+    for (int i = 0; i < appendedRows; i++) {
+      appendedTimes[i] = ARRAY_SIZE + i;
+      appendedValues[0][i] = 1000L + i;
+      if (i % 2 == 0) {
+        bitMaps[0].mark(i);
+      }
+    }
+    tvList.putAlignedValues(appendedTimes, appendedValues, bitMaps, 0, appendedRows, null);
+
+    for (int i = 0; i < appendedRows; i++) {
+      int row = ARRAY_SIZE + i;
+      if (i % 2 == 0) {
+        Assert.assertTrue(tvList.isNullValue(row, 0));
+      } else {
+        Assert.assertFalse(tvList.isNullValue(row, 0));
+        Assert.assertEquals(1000L + i, tvList.getLongByValueIndex(row, 0));
+      }
+    }
   }
 
   @Test
@@ -989,6 +1116,50 @@ public class AlignedTVListTest {
       }
       Assert.assertEquals(allNull, allValueDeletedMap != null && allValueDeletedMap.isMarked(row));
     }
+  }
+
+  @Test
+  public void testHasAnyNonNullValueMatchesAllValueDeletedMap() {
+    // Every implicit-null shape must agree with the row bitmap: all-null rows only.
+    AlignedTVList allNull =
+        AlignedTVList.newAlignedList(Arrays.asList(TSDataType.INT64, TSDataType.INT64));
+    for (int i = 0; i <= ARRAY_SIZE; i++) {
+      allNull.putAlignedValue(i, new Object[] {null, null});
+    }
+    Assert.assertFalse(allNull.hasAnyNonNullValue());
+    Assert.assertTrue(allNull.getAllValueColDeletedMap().isAllMarked());
+
+    allNull.putAlignedValue(ARRAY_SIZE + 1L, new Object[] {1L, null});
+    Assert.assertTrue(allNull.hasAnyNonNullValue());
+
+    // Mixed nulls across columns and an implicitly null open-block tail.
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(
+            Arrays.asList(TSDataType.INT64, TSDataType.TEXT, TSDataType.INT64));
+    int rowCount = ARRAY_SIZE * 2 + 7;
+    for (int row = 0; row < rowCount; row++) {
+      tvList.putAlignedValue(
+          row,
+          new Object[] {
+            row % 3 == 0 ? null : (long) row,
+            row % 5 == 0 ? null : new Binary("v" + row, TSFileConfig.STRING_CHARSET),
+            row < ARRAY_SIZE || row % 7 == 0 ? null : (long) row
+          });
+    }
+    BitMap allValueDeletedMap = tvList.getAllValueColDeletedMap();
+    Assert.assertEquals(
+        allValueDeletedMap != null && !allValueDeletedMap.isAllMarked(),
+        tvList.hasAnyNonNullValue());
+
+    // Deleting every value leaves no non-null cell even though the rows remain.
+    tvList.delete(tvList.getTime(0), tvList.getTime(rowCount - 1));
+    for (int row = 0; row < rowCount; row++) {
+      for (int column = 0; column < 3; column++) {
+        Assert.assertTrue(tvList.isNullValue(row, column));
+      }
+    }
+    Assert.assertFalse(tvList.hasAnyNonNullValue());
+    Assert.assertTrue(tvList.getAllValueColDeletedMap().isAllMarked());
   }
 
   @Test

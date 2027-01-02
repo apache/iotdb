@@ -50,7 +50,7 @@ final class LazyBlockList<T> extends AbstractList<T> implements RandomAccess {
   private int blockCount;
 
   /** Capacity hint reserved upon the first materialization. */
-  private final int initialCapacity;
+  private int initialCapacity;
 
   LazyBlockList(int blockCount, int preallocatedBlockNum) {
     if (blockCount < 0) {
@@ -127,6 +127,21 @@ final class LazyBlockList<T> extends AbstractList<T> implements RandomAccess {
   /** True when at least one logical block is null. */
   boolean hasNulls() {
     return storage.nonNullCount() < blockCount;
+  }
+
+  /**
+   * Reserves slot capacity for a bulk append. Existing null slots remain lazy; only the backing
+   * offset array is sized so the following block writes do not repeatedly copy it.
+   */
+  void reserveCapacity(int targetBlockCount) {
+    if (targetBlockCount <= 0) {
+      return;
+    }
+    if (storage.isAllNull()) {
+      initialCapacity = Math.max(initialCapacity, targetBlockCount);
+    } else if (storage instanceof MaterializedStorage) {
+      ((MaterializedStorage<?>) storage).reserveCapacity(targetBlockCount);
+    }
   }
 
   /** True when every logical block is non-null. */
@@ -369,6 +384,13 @@ final class LazyBlockList<T> extends AbstractList<T> implements RandomAccess {
     @Override
     public long ramCost() {
       return INSTANCE_SIZE + RamUsageEstimator.sizeOfObjectArray(blocks.length);
+    }
+
+    void reserveCapacity(int targetBlockCount) {
+      int required = targetBlockCount - firstStoredBlock;
+      if (required > blocks.length) {
+        blocks = Arrays.copyOf(blocks, required);
+      }
     }
 
     private void rebaseLeft(int newFirstStoredBlock) {

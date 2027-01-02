@@ -27,6 +27,7 @@ import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.IWALByteBufferView;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALWriteUtils;
+import org.apache.iotdb.db.utils.BitMapUtils;
 import org.apache.iotdb.db.utils.MemUtils;
 import org.apache.iotdb.db.utils.TypeServices;
 import org.apache.iotdb.db.utils.datastructure.AlignedTVList;
@@ -327,6 +328,16 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
         position++;
       }
     }
+    // One pass over the Binary columns serves the chunk-group accounting, the TVList accounting
+    // and the append itself; the overwrite path reads the replaced cells instead.
+    long[] sharedBinaryBytes = writeResult.inputBinaryBytes();
+    long[] appendedBinaryBytes =
+        sharedBinaryBytes != null
+                && orderedColumns != null
+                && sharedBinaryBytes.length == columnValues.length
+            ? sharedBinaryBytes
+            : list.computeAppendedBinaryBytes(
+                columnValues, columnBitMaps, destColumns, start, end, results);
     long reclaimedPhysicalTextPayloadBytes =
         list.putAlignedValuesWithMemoryDelta(
             times,
@@ -346,7 +357,9 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
                     overwritten ? list.rowCount() - (end - start) : 0,
                     results,
                     overwritten,
-                    writeResult));
+                    appendedBinaryBytes,
+                    writeResult),
+            appendedBinaryBytes);
     writeResult.addReclaimedPhysicalTextPayloadBytes(reclaimedPhysicalTextPayloadBytes);
     if (TVLIST_SORT_THRESHOLD > 0 && list.rowCount() >= TVLIST_SORT_THRESHOLD) {
       handoverAlignedTvList();
@@ -362,40 +375,67 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
       int targetRowStart,
       TSStatus[] results,
       boolean overwritten,
+      long[] appendedBinaryBytes,
       IWritableMemChunkGroup.MemSizeWriteResult writeResult) {
     long chunkGroupMemSizeDelta =
         overwritten ? 0 : (long) (end - start) * (Long.BYTES + Integer.BYTES);
     // MemTable accounting excludes Binary payloads, which are tracked through the text-data path.
     long memTableMemSizeDelta = chunkGroupMemSizeDelta;
     long reclaimedMemSizeTextPayloadBytes = 0;
-    int successfulDenseRows = -1;
-    for (int position = 0; !overwritten && position < destColumns.length; position++) {
-      TSDataType dataType = dataTypes.get(destColumns[position]);
-      BitMap bitMap = bitMaps == null ? null : bitMaps[position];
-      if (!dataType.isBinary() && bitMap == null) {
-        // Count successful rows once for all dense numeric columns instead of rescanning row
-        // statuses for every cell. Bitmap-backed and Binary columns still need per-cell checks.
-        successfulDenseRows =
-            results == null ? end - start : countSuccessfulRows(results, start, end);
-        break;
-      }
-    }
+    boolean hasFailure =
+        !overwritten
+            && results != null
+            && AlignedTVList.containsFailedStatus(results, start, end - start);
+    int successfulRows = -1;
+    int rows = end - start;
     for (int position = 0; position < destColumns.length; position++) {
       int columnIndex = destColumns[position];
       TSDataType dataType = dataTypes.get(columnIndex);
+      boolean binary = dataType.isBinary();
+      long valueBytes = binary ? 0 : dataType.getDataTypeSize();
       BitMap bitMap = bitMaps == null ? null : bitMaps[position];
-      if (!overwritten && !dataType.isBinary() && bitMap == null) {
-        // Dense numeric appends retain each successful input cell, so use the shared row count.
-        long valueBytes = (long) successfulDenseRows * dataType.getDataTypeSize();
-        chunkGroupMemSizeDelta += valueBytes;
-        memTableMemSizeDelta += valueBytes;
+      if (!overwritten && !binary && !hasFailure) {
+        // Append-only numeric columns retain every successful non-null input cell, so the
+        // contribution is the non-null row count times a per-type constant. Counting marked bits
+        // by byte avoids calling getDataTypeSize/isBinary/isMarked once per row and column.
+        long nonNullRows;
+        if (bitMap == null) {
+          if (successfulRows < 0) {
+            successfulRows = results == null ? rows : countSuccessfulRows(results, start, end);
+          }
+          nonNullRows = successfulRows;
+        } else {
+          nonNullRows = rows - BitMapUtils.countMarked(bitMap, start, rows);
+        }
+        long bytes = nonNullRows * valueBytes;
+        chunkGroupMemSizeDelta += bytes;
+        memTableMemSizeDelta += bytes;
         continue;
       }
+      if (!overwritten && !binary && bitMap == null) {
+        // The only remaining numeric append case is a segment with failed rows.
+        if (successfulRows < 0) {
+          successfulRows = countSuccessfulRows(results, start, end);
+        }
+        long bytes = successfulRows * valueBytes;
+        chunkGroupMemSizeDelta += bytes;
+        memTableMemSizeDelta += bytes;
+        continue;
+      }
+      if (binary && !overwritten && appendedBinaryBytes != null) {
+        chunkGroupMemSizeDelta += appendedBinaryBytes[position];
+        continue;
+      }
+      byte[] bits = bitMap == null ? null : bitMap.getByteArray();
+      Binary[] binaryValues = binary ? (Binary[]) columnValues[position] : null;
       for (int rowIndex = start; rowIndex < end; rowIndex++) {
-        if (isFailedRow(results, rowIndex) || (bitMap != null && bitMap.isMarked(rowIndex))) {
+        if (results != null && isFailedRow(results, rowIndex)) {
           continue;
         }
-        if (dataType.isBinary()) {
+        if (bits != null && (bits[rowIndex >>> 3] & (1 << (rowIndex & 7))) != 0) {
+          continue;
+        }
+        if (binary) {
           if (overwritten) {
             int valueIndex = list.getValueIndex(targetRowStart + rowIndex - start);
             if (!list.isNullValue(valueIndex, columnIndex)) {
@@ -407,7 +447,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
               }
             }
           }
-          Binary newValue = ((Binary[]) columnValues[position])[rowIndex];
+          Binary newValue = binaryValues[rowIndex];
           if (newValue != null) {
             chunkGroupMemSizeDelta += MemUtils.getBinarySize(newValue);
           }
@@ -415,12 +455,12 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
           if (overwritten) {
             int valueIndex = list.getValueIndex(targetRowStart + rowIndex - start);
             if (!list.isNullValue(valueIndex, columnIndex)) {
-              chunkGroupMemSizeDelta -= dataType.getDataTypeSize();
-              memTableMemSizeDelta -= dataType.getDataTypeSize();
+              chunkGroupMemSizeDelta -= valueBytes;
+              memTableMemSizeDelta -= valueBytes;
             }
           }
-          chunkGroupMemSizeDelta += dataType.getDataTypeSize();
-          memTableMemSizeDelta += dataType.getDataTypeSize();
+          chunkGroupMemSizeDelta += valueBytes;
+          memTableMemSizeDelta += valueBytes;
         }
       }
     }
@@ -890,6 +930,11 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
 
     allValueColDeletedMap =
         ignoreAllNullRows ? alignedWorkingListForFlush.getAllValueColDeletedMap() : null;
+    if (allValueColDeletedMap != null && allValueColDeletedMap.isAllUnmarked()) {
+      // Every row keeps at least one value. The map would skip nothing and would force the
+      // row-major encoding path, so treat it as absent and allow the column-oriented fast path.
+      allValueColDeletedMap = null;
+    }
 
     boolean hasDuplicateTimestamp = false;
 
@@ -1404,18 +1449,14 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
         return true;
       }
 
-      if (list.rowCount() > 0) {
-        BitMap allValueColDeletedMap = list.getAllValueColDeletedMap();
-        if (allValueColDeletedMap == null || !allValueColDeletedMap.isAllMarked()) {
-          return false;
-        }
+      // A list is non-empty when any row keeps a value in any column. Probing that directly
+      // stops at the first such block instead of building the all-columns-null row bitmap.
+      if (list.rowCount() > 0 && list.hasAnyNonNullValue()) {
+        return false;
       }
       for (AlignedTVList alignedTvList : sortedList) {
-        if (alignedTvList.rowCount() > 0) {
-          BitMap allValueColDeletedMap = alignedTvList.getAllValueColDeletedMap();
-          if (allValueColDeletedMap == null || !allValueColDeletedMap.isAllMarked()) {
-            return false;
-          }
+        if (alignedTvList.rowCount() > 0 && alignedTvList.hasAnyNonNullValue()) {
+          return false;
         }
       }
       return true;

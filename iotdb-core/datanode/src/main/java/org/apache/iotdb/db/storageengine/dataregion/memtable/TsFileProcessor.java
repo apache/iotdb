@@ -592,6 +592,7 @@ public class TsFileProcessor {
       List<int[]> rangeList,
       List<List<Pair<IDeviceID, Integer>>> deviceEndOffsetPairsList,
       TSStatus[] results,
+      boolean noFailure,
       long[] infoForMetrics)
       throws WriteProcessException {
     long memControlStartTime = System.nanoTime();
@@ -602,11 +603,15 @@ public class TsFileProcessor {
         insertTabletNode.isAligned()
             && rangeList.size() == 1
             && deviceEndOffsetPairsList.get(0).size() == 1;
+    boolean shareBinaryColumnBytes = singleDeviceRange && hasOnlyFieldColumns(insertTabletNode);
     AlignedMemoryReservationState alignedMemoryReservationState =
         insertTabletNode.isAligned() && !singleDeviceRange
             ? new AlignedMemoryReservationState()
             : null;
     try {
+      // Without failures the results array never changes the aligned cost estimates, so the
+      // checks can skip per-row status tests.
+      TSStatus[] costResults = noFailure ? null : results;
       for (int rangeIndex = 0; rangeIndex < rangeList.size(); ++rangeIndex) {
         int[] range = rangeList.get(rangeIndex);
         int start = range[0];
@@ -617,9 +622,15 @@ public class TsFileProcessor {
                 start,
                 end,
                 deviceEndOffsetPairsList.get(rangeIndex),
-                results,
+                costResults,
                 alignedMemoryReservationState);
         totalMemIncrements.add(memIncrements);
+        if (shareBinaryColumnBytes) {
+          totalMemIncrements.binaryColumnBytes = memIncrements.binaryColumnBytes;
+        }
+      }
+      if (!shareBinaryColumnBytes) {
+        totalMemIncrements.binaryColumnBytes = null;
       }
       return totalMemIncrements;
     } catch (final WriteProcessException e) {
@@ -664,7 +675,10 @@ public class TsFileProcessor {
               insertTabletNode.getBitMaps(),
               insertTabletNode.getColumnCategories(),
               start,
-              end);
+              end,
+              results == null && start == 0 && end == insertTabletNode.getRowCount()
+                  ? insertTabletNode.getBinaryColumnSizes()
+                  : null);
     }
     return memIncrements;
   }
@@ -699,6 +713,9 @@ public class TsFileProcessor {
         throw e;
       }
       memIncrements.add(splitMemIncrements);
+      if (deviceEndPosList.size() == 1) {
+        memIncrements.binaryColumnBytes = splitMemIncrements.binaryColumnBytes;
+      }
 
       splitStart = splitEnd;
     }
@@ -721,7 +738,6 @@ public class TsFileProcessor {
       boolean noFailure,
       long[] infoForMetrics)
       throws WriteProcessException {
-
     ensureMemTable(infoForMetrics);
     workMemTable.get().checkDataType(insertTabletNode);
     List<List<Pair<IDeviceID, Integer>>> deviceEndOffsetPairsList =
@@ -732,7 +748,12 @@ public class TsFileProcessor {
 
     WriteMemoryDelta memIncrements =
         scheduleMemoryBlock(
-            insertTabletNode, rangeList, deviceEndOffsetPairsList, results, infoForMetrics);
+            insertTabletNode,
+            rangeList,
+            deviceEndOffsetPairsList,
+            results,
+            noFailure,
+            infoForMetrics);
 
     clearDataRegionReplicaSet(insertTabletNode);
     long startTime = System.nanoTime();
@@ -780,6 +801,9 @@ public class TsFileProcessor {
     int pointInserted = 0;
     IWritableMemChunkGroup.MemSizeWriteResult alignedWriteResult =
         insertTabletNode.isAligned() ? new IWritableMemChunkGroup.MemSizeWriteResult() : null;
+    if (alignedWriteResult != null && memIncrements.binaryColumnBytes != null) {
+      alignedWriteResult.setInputBinaryBytes(memIncrements.binaryColumnBytes);
+    }
     try {
       for (int rangeIndex = 0; rangeIndex < rangeList.size(); rangeIndex++) {
         final int[] rangePair = rangeList.get(rangeIndex);
@@ -812,10 +836,14 @@ public class TsFileProcessor {
           }
           throw e;
         }
-        for (int i = start; i < end; i++) {
-          if (results[i] == null
-              || results[i].getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-            results[i] = RpcUtils.SUCCESS_STATUS;
+        if (!noFailure) {
+          // With failures the statuses of this range may have been left unset; DataRegion
+          // pre-fills a successful request with SUCCESS_STATUS already.
+          for (int i = start; i < end; i++) {
+            if (results[i] == null
+                || results[i].getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+              results[i] = RpcUtils.SUCCESS_STATUS;
+            }
           }
         }
 
@@ -1000,7 +1028,8 @@ public class TsFileProcessor {
       BitMap[] bitMaps,
       TsTableColumnCategory[] columnCategories,
       int start,
-      int end)
+      int end,
+      long[] decodedBinarySizes)
       throws WriteProcessException {
     if (start >= end) {
       return new WriteMemoryDelta();
@@ -1020,7 +1049,9 @@ public class TsFileProcessor {
           end,
           memIncrements,
           columns[i],
-          bitMaps == null || i >= bitMaps.length ? null : bitMaps[i]);
+          bitMaps == null || i >= bitMaps.length ? null : bitMaps[i],
+          decodedBinarySizes,
+          i);
     }
     long memTableIncrement = memIncrements.arrayBytes;
     long textDataIncrement = memIncrements.binaryBytes;
@@ -1057,7 +1088,9 @@ public class TsFileProcessor {
       int end,
       WriteMemoryDelta memIncrements,
       Object column,
-      BitMap bitMap) {
+      BitMap bitMap,
+      long[] decodedBinarySizes,
+      int columnIndex) {
     // memIncrements.arrayBytes: fixed-size TVList structures and materialized value primitive
     // arrays.
     // memIncrements.binaryBytes: variable-length payload retained by Binary values.
@@ -1088,9 +1121,15 @@ public class TsFileProcessor {
     }
     // TEXT data size
     if (dataType.isBinary()) {
-      Binary[] binColumn = (Binary[]) column;
-      memIncrements.binaryBytes +=
-          MemUtils.getBinaryColumnSize(binColumn, start, end, null, bitMap);
+      if (decodedBinarySizes != null
+          && columnIndex < decodedBinarySizes.length
+          && decodedBinarySizes[columnIndex] >= 0) {
+        memIncrements.binaryBytes += decodedBinarySizes[columnIndex];
+      } else {
+        Binary[] binColumn = (Binary[]) column;
+        memIncrements.binaryBytes +=
+            MemUtils.getBinaryColumnSize(binColumn, start, end, null, bitMap);
+      }
     }
   }
 
@@ -1116,10 +1155,15 @@ public class TsFileProcessor {
                 || (state.workingList.isSorted() && state.workingList.getIndices() == null));
     long appendBytes = estimateAppendedArrayBytes(tablet, start, end, results, state);
     long overwriteBytes = 0;
+    long[] binaryColumnBytes = null;
     TSDataType[] types = tablet.getDataTypes();
     String[] measurements = tablet.getMeasurements();
     Object[] columns = tablet.getColumns();
     BitMap[] bitMaps = tablet.getBitMaps();
+    long[] decodedBinarySizes =
+        results == null && start == 0 && end == tablet.getRowCount()
+            ? tablet.getBinaryColumnSizes()
+            : null;
     for (int i = 0; types != null && i < types.length; i++) {
       if (!isWritableFieldMeasurement(
           measurements, types, columns, tablet.getColumnCategories(), i)) {
@@ -1137,10 +1181,20 @@ public class TsFileProcessor {
             estimateSuffixArrayBytes(state, measurement, start, end, nulls, results, arrayBytes);
       }
       if (types[i].isBinary()) {
-        delta.binaryBytes +=
-            MemUtils.getBinaryColumnSize((Binary[]) columns[i], start, end, results, nulls);
+        long columnBytes =
+            decodedBinarySizes != null
+                    && i < decodedBinarySizes.length
+                    && decodedBinarySizes[i] >= 0
+                ? decodedBinarySizes[i]
+                : MemUtils.getBinaryColumnSize((Binary[]) columns[i], start, end, results, nulls);
+        delta.binaryBytes += columnBytes;
+        if (binaryColumnBytes == null) {
+          binaryColumnBytes = new long[types.length];
+        }
+        binaryColumnBytes[i] = columnBytes;
       }
     }
+    delta.binaryColumnBytes = binaryColumnBytes;
     // The index reservation must survive an overwrite if a later range triggers the sort.
     long sortIndexBytes = state.advanceTablet(tablet.getTimes(), start, end, mayOverwrite);
     delta.arrayBytes += Math.max(appendBytes, overwriteBytes) + sortIndexBytes;
@@ -1181,6 +1235,18 @@ public class TsFileProcessor {
       return size;
     }
 
+    // Which input columns become writable fields never changes inside the row range. Resolve it
+    // once instead of once per block and column.
+    boolean[] writableColumns = null;
+    if (types != null) {
+      writableColumns = new boolean[types.length];
+      Object[] columns = tablet.getColumns();
+      TsTableColumnCategory[] columnCategories = tablet.getColumnCategories();
+      for (int i = 0; i < types.length; i++) {
+        writableColumns[i] =
+            isWritableFieldMeasurement(measurements, types, columns, columnCategories, i);
+      }
+    }
     long size = 0;
     int target = state.workingRowCount;
     for (int input = start; input < end; ) {
@@ -1191,14 +1257,14 @@ public class TsFileProcessor {
       }
       boolean hasFailure =
           results != null && AlignedTVList.containsFailedStatus(results, input, length);
-      for (int i = 0; types != null && i < types.length; i++) {
-        if (!isWritableFieldMeasurement(
-            measurements, types, tablet.getColumns(), tablet.getColumnCategories(), i)) {
+      for (int i = 0; writableColumns != null && i < writableColumns.length; i++) {
+        if (!writableColumns[i]) {
           continue;
         }
         BitMap nulls = bitMaps == null || i >= bitMaps.length ? null : bitMaps[i];
         boolean hasNull = hasFailure || (nulls != null && nulls.isRangeAnyMarked(input, length));
-        boolean hasValue = !hasNull || containsNonNullValue(nulls, results, input, length);
+        boolean hasValue =
+            !hasNull || containsNonNullValue(nulls, results, input, length, hasFailure);
         size += state.reserveColumn(measurements[i], types[i], offset, length, hasValue, hasNull);
       }
       input += length;
@@ -1272,17 +1338,45 @@ public class TsFileProcessor {
     if (bitMap == null && results == null) {
       return true;
     }
+    boolean hasFailure =
+        results != null && AlignedTVList.containsFailedStatus(results, start, length);
+    return containsNonNullValue(bitMap, results, start, length, hasFailure);
+  }
+
+  private static boolean containsNonNullValue(
+      BitMap bitMap, TSStatus[] results, int start, int length, boolean hasFailure) {
+    if (bitMap == null && results == null) {
+      return true;
+    }
+    if (!hasFailure) {
+      // Without failed rows a position is null exactly when its bitmap bit is set, so the range
+      // has a non-null value unless every bit is marked. isRangeAllMarked scans bytes.
+      return bitMap == null || !bitMap.isRangeAllMarked(start, length);
+    }
+    byte[] bits = bitMap == null ? null : bitMap.getByteArray();
     for (int i = start; i < start + length; i++) {
-      boolean isNull = bitMap != null && bitMap.isMarked(i);
+      boolean isNull = bits != null && (bits[i >>> 3] & (1 << (i & 7))) != 0;
       boolean isFailed =
-          results != null
-              && results[i] != null
-              && results[i].code != TSStatusCode.SUCCESS_STATUS.getStatusCode();
+          results[i] != null && results[i].code != TSStatusCode.SUCCESS_STATUS.getStatusCode();
       if (!isNull && !isFailed) {
         return true;
       }
     }
     return false;
+  }
+
+  /** Tree-model tablets carry FIELD categories for every column, so they are shareable too. */
+  private static boolean hasOnlyFieldColumns(InsertTabletNode tablet) {
+    TsTableColumnCategory[] columnCategories = tablet.getColumnCategories();
+    if (columnCategories == null) {
+      return true;
+    }
+    for (TsTableColumnCategory category : columnCategories) {
+      if (category != TsTableColumnCategory.FIELD) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static boolean isWritableFieldMeasurement(
@@ -1579,7 +1673,8 @@ public class TsFileProcessor {
         // Submit other already-selected MemTables here so they can release memory while we wait.
         submitOtherSelectedMemTablesToFlush();
         try {
-          TimeUnit.MILLISECONDS.sleep(config.getCheckPeriodWhenInsertBlocked());
+          SystemInfo.getInstance()
+              .awaitRejectStatusChange(config.getCheckPeriodWhenInsertBlocked());
           if (System.currentTimeMillis() - startTime
               > config.getMaxWaitingTimeWhenInsertBlocked()) {
             throw new WriteProcessRejectException(
@@ -1854,6 +1949,12 @@ public class TsFileProcessor {
     private long arrayBytes;
     private long binaryBytes;
     private long metadataBytes;
+
+    /**
+     * Per input-column retained Binary bytes, only populated when the tablet has a single range and
+     * a single device so the sums can be reused by the MemTable append.
+     */
+    private long[] binaryColumnBytes;
 
     private WriteMemoryDelta() {}
 
