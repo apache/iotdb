@@ -1331,7 +1331,7 @@ showRepairDataPartitionTableProgress
     ;
 
 showDeleteTimeSeriesProgress
-    : SHOW DELETE TIMESERIES PROGRESS
+    : SHOW DELETE TIMESERIES PROGRESS (WHERE field=identifier operator_eq procedureId=INTEGER_LITERAL)?
     ;
 
 // Explain

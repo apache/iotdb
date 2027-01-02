@@ -71,12 +71,18 @@ public class IoTDBDeleteTimeSeriesIT extends AbstractSchemaIT {
     final String firstPath = device + ".s1";
     final String secondPath = device + ".s2";
     final String sql = "DELETE TIMESERIES " + firstPath + ", " + secondPath;
+    final String secondDevice = "root.async_progress.other";
+    final String secondTaskPath = secondDevice + ".s1";
+    final String secondSql = "DELETE TIMESERIES " + secondTaskPath;
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = TestUtils.createSingleNodeStatement(connection)) {
       statement.execute("INSERT INTO " + device + "(time,s1,s2) VALUES(1,1,2)");
+      statement.execute("INSERT INTO " + secondDevice + "(time,s1) VALUES(1,3)");
       statement.execute("FLUSH");
       statement.execute(sql);
+      statement.execute(secondSql);
       long procedureId = -1;
+      long secondProcedureId = -1;
       try (ResultSet result = statement.executeQuery("SHOW DELETE TIMESERIES PROGRESS")) {
         Assert.assertEquals(8, result.getMetaData().getColumnCount());
         while (result.next()) {
@@ -89,25 +95,36 @@ public class IoTDBDeleteTimeSeriesIT extends AbstractSchemaIT {
                 java.util.Arrays.asList("QUEUED", "RUNNING", "SUCCESS")
                     .contains(result.getString("State")));
             Assert.assertNull(result.getString("ErrorMessage"));
+          } else if (paths.contains(secondTaskPath)) {
+            secondProcedureId = result.getLong("ProcedureId");
           }
         }
       }
       Assert.assertTrue("Accepted deletion must be visible immediately", procedureId >= 0);
-      TestUtils.waitForTimeSeriesDeletion(statement, sql);
-      boolean foundCompleted = false;
-      try (ResultSet result = statement.executeQuery("SHOW DELETE TIMESERIES PROGRESS")) {
-        while (result.next()) {
-          if (result.getLong("ProcedureId") == procedureId) {
-            foundCompleted = true;
-            Assert.assertEquals("SUCCESS", result.getString("State"));
-            Assert.assertEquals(1, result.getLong("WrittenModFileCount"));
-            Assert.assertEquals(0, result.getLong("RemainingModFileCount"));
-            Assert.assertFalse(result.wasNull());
-            break;
-          }
-        }
+      Assert.assertTrue("Second deletion must be visible immediately", secondProcedureId >= 0);
+      Assert.assertNotEquals(procedureId, secondProcedureId);
+      try (ResultSet result =
+          statement.executeQuery(
+              "SHOW DELETE TIMESERIES PROGRESS WHERE ProcedureId = " + procedureId)) {
+        Assert.assertTrue(result.next());
+        Assert.assertEquals(procedureId, result.getLong("ProcedureId"));
+        Assert.assertTrue(result.getString("Paths").contains(firstPath));
+        Assert.assertTrue(result.getString("Paths").contains(secondPath));
+        Assert.assertFalse(result.next());
       }
-      Assert.assertTrue("Completed deletion must retain its mod file counts", foundCompleted);
+      TestUtils.waitForTimeSeriesDeletion(statement, sql);
+      TestUtils.waitForTimeSeriesDeletion(statement, secondSql);
+      try (ResultSet result =
+          statement.executeQuery(
+              "SHOW DELETE TIMESERIES PROGRESS WHERE ProcedureId = " + procedureId)) {
+        Assert.assertTrue("Completed deletion must remain visible", result.next());
+        Assert.assertEquals(procedureId, result.getLong("ProcedureId"));
+        Assert.assertEquals("SUCCESS", result.getString("State"));
+        Assert.assertEquals(1, result.getLong("WrittenModFileCount"));
+        Assert.assertEquals(0, result.getLong("RemainingModFileCount"));
+        Assert.assertFalse(result.wasNull());
+        Assert.assertFalse(result.next());
+      }
       try (ResultSet result = statement.executeQuery("SHOW TIMESERIES " + device + ".*")) {
         Assert.assertFalse(result.next());
       }

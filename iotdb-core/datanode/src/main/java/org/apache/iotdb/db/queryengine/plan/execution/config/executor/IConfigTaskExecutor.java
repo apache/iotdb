@@ -170,7 +170,7 @@ public interface IConfigTaskExecutor {
 
   SettableFuture<ConfigTaskResult> repairDataPartitionTable();
 
-  SettableFuture<ConfigTaskResult> showDeleteTimeSeriesProgress();
+  SettableFuture<ConfigTaskResult> showDeleteTimeSeriesProgress(Long procedureId);
 
   SettableFuture<ConfigTaskResult> showRepairDataPartitionTableProgress();
 

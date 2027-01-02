@@ -3920,7 +3920,17 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   @Override
   public Statement visitShowDeleteTimeSeriesProgress(
       IoTDBSqlParser.ShowDeleteTimeSeriesProgressContext ctx) {
-    return new ShowDeleteTimeSeriesProgressStatement();
+    final ShowDeleteTimeSeriesProgressStatement statement =
+        new ShowDeleteTimeSeriesProgressStatement();
+    if (ctx.field != null) {
+      if (!"ProcedureId".equalsIgnoreCase(ctx.field.getText())) {
+        throw new SemanticException(
+            DataNodeQueryMessages
+                .EXCEPTION_SHOW_DELETE_TIMESERIES_PROGRESS_WHERE_CLAUSE_ONLY_SUPPORTS_PROCEDUREID_16E7B62A);
+      }
+      statement.setProcedureId(Long.parseLong(ctx.procedureId.getText()));
+    }
+    return statement;
   }
 
   @Override

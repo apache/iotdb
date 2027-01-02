@@ -62,6 +62,10 @@ public final class DataNodeQueryMessages {
   public static final String EXCEPTION_INVALID_QUERY_ADMISSION_ISSUER_FOR_ATTEMPT_ARG_9D1C4E9C = "查询执行轮次 %s 的接收凭证签发节点进程不匹配。";
 
 
+  public static final String
+      EXCEPTION_SHOW_DELETE_TIMESERIES_PROGRESS_WHERE_CLAUSE_ONLY_SUPPORTS_PROCEDUREID_16E7B62A =
+          "SHOW DELETE TIMESERIES PROGRESS 的 WHERE 子句仅支持 ProcedureId。";
+
   public static final String MESSAGE_FAIL_TO_INSERT_MEASUREMENTS_ARG_CAUSED_BY_ARG_B9858E6B =
       "测点 %s 插入失败，原因：%s";
 

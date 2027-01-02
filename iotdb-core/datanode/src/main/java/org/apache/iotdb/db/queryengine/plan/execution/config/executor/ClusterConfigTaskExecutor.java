@@ -138,6 +138,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TDeleteDatabasesReq;
 import org.apache.iotdb.confignode.rpc.thrift.TDeleteLogicalViewReq;
 import org.apache.iotdb.confignode.rpc.thrift.TDeleteTableDeviceReq;
 import org.apache.iotdb.confignode.rpc.thrift.TDeleteTableDeviceResp;
+import org.apache.iotdb.confignode.rpc.thrift.TDeleteTimeSeriesProcedureInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TDeleteTimeSeriesReq;
 import org.apache.iotdb.confignode.rpc.thrift.TDescTableResp;
 import org.apache.iotdb.confignode.rpc.thrift.TDropCQReq;
@@ -1718,13 +1719,20 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   @Override
-  public SettableFuture<ConfigTaskResult> showDeleteTimeSeriesProgress() {
+  public SettableFuture<ConfigTaskResult> showDeleteTimeSeriesProgress(Long procedureId) {
     final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
     try (ConfigNodeClient client =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TShowDeleteTimeSeriesProceduresResp response = client.showDeleteTimeSeriesProcedures();
       if (response.getStatus().getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        ShowDeleteTimeSeriesProgressTask.buildTsBlock(response.getProcedureInfoList(), future);
+        List<TDeleteTimeSeriesProcedureInfo> procedures = response.getProcedureInfoList();
+        if (procedureId != null && procedures != null) {
+          procedures =
+              procedures.stream()
+                  .filter(procedure -> procedure.getProcedureId() == procedureId)
+                  .toList();
+        }
+        ShowDeleteTimeSeriesProgressTask.buildTsBlock(procedures, future);
       } else {
         future.setException(new IoTDBException(response.getStatus()));
       }

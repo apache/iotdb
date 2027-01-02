@@ -31,8 +31,18 @@ import java.util.List;
 
 public class ShowDeleteTimeSeriesProgressStatement extends Statement implements IConfigStatement {
 
+  private Long procedureId;
+
   public ShowDeleteTimeSeriesProgressStatement() {
     this.statementType = StatementType.SHOW_DELETE_TIMESERIES_PROGRESS;
+  }
+
+  public Long getProcedureId() {
+    return procedureId;
+  }
+
+  public void setProcedureId(Long procedureId) {
+    this.procedureId = procedureId;
   }
 
   @Override

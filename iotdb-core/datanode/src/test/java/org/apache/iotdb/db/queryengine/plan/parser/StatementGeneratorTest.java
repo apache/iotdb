@@ -67,6 +67,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowNode
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.UnsetSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.view.CreateLogicalViewStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.AuthorStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowDeleteTimeSeriesProgressStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowDiskUsageStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowQueriesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowReceiversStatement;
@@ -137,6 +138,19 @@ public class StatementGeneratorTest {
           StatementType.SHOW_DELETE_TIMESERIES_PROGRESS,
           StatementGenerator.createStatement(sql, ZoneId.systemDefault()).getType());
     }
+
+    final ShowDeleteTimeSeriesProgressStatement statement =
+        (ShowDeleteTimeSeriesProgressStatement)
+            StatementGenerator.createStatement(
+                "SHOW DELETE TIMESERIES PROGRESS WHERE ProcedureId = 123", ZoneId.systemDefault());
+    assertEquals(Long.valueOf(123), statement.getProcedureId());
+
+    assertThrows(
+        SemanticException.class,
+        () ->
+            StatementGenerator.createStatement(
+                "SHOW DELETE TIMESERIES PROGRESS WHERE InvalidField = 123",
+                ZoneId.systemDefault()));
   }
 
   @Test
