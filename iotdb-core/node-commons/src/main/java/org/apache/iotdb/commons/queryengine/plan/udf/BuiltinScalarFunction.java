@@ -23,6 +23,7 @@ import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -51,7 +52,7 @@ public enum BuiltinScalarFunction {
               .collect(Collectors.toList()));
 
   public static boolean contains(String functionName) {
-    return NATIVE_FUNCTION_NAMES.contains(functionName.toLowerCase());
+    return NATIVE_FUNCTION_NAMES.contains(functionName.toLowerCase(Locale.ROOT));
   }
 
   /**

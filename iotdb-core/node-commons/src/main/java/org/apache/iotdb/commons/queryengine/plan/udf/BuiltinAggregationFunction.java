@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.i18n.QueryMessages;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -81,7 +82,7 @@ public enum BuiltinAggregationFunction {
    * @return if the Aggregation can use statistics to optimize
    */
   public static boolean canUseStatistics(String name) {
-    final String functionName = name.toLowerCase();
+    final String functionName = name.toLowerCase(Locale.ROOT);
     switch (functionName) {
       case "min_time":
       case "max_time":
@@ -126,7 +127,7 @@ public enum BuiltinAggregationFunction {
    * @return if the Aggregation can split to multi phases
    */
   public static boolean canSplitToMultiPhases(String name) {
-    final String functionName = name.toLowerCase();
+    final String functionName = name.toLowerCase(Locale.ROOT);
     switch (functionName) {
       case "min_time":
       case "max_time":

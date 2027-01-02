@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -95,7 +96,7 @@ public enum TableBuiltinAggregationFunction {
   }
 
   public static Type getIntermediateType(String name, List<Type> originalArgumentTypes) {
-    final String functionName = name.toLowerCase();
+    final String functionName = name.toLowerCase(Locale.ROOT);
     switch (functionName) {
       case "count":
       case "count_all":
@@ -146,7 +147,7 @@ public enum TableBuiltinAggregationFunction {
 
   public static TAggregationType getAggregationTypeByFuncName(String funcName) {
     if (BUILT_IN_AGGREGATE_FUNCTION_NAME.contains(funcName)) {
-      return TAggregationType.valueOf(funcName.toUpperCase());
+      return TAggregationType.valueOf(funcName.toUpperCase(Locale.ROOT));
     } else {
       // fallback to UDAF if no enum found
       return TAggregationType.UDAF;
