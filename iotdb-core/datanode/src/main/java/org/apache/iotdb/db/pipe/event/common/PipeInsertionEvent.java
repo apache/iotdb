@@ -72,8 +72,13 @@ public abstract class PipeInsertionEvent extends EnrichedEvent {
   // entire chain, even when only the last generated tablet enters the commit queue.
   private volatile boolean shouldReportGeneratedEventsOnCommit = true;
 
-  public PipeInsertionEvent skipReportOnCommitAndGeneratedEvents() {
+  public PipeInsertionEvent skipReportGeneratedEventsOnCommit() {
     shouldReportGeneratedEventsOnCommit = false;
+    return this;
+  }
+
+  public PipeInsertionEvent skipReportOnCommitAndGeneratedEvents() {
+    skipReportGeneratedEventsOnCommit();
     skipReportOnCommit();
     return this;
   }
@@ -82,7 +87,15 @@ public abstract class PipeInsertionEvent extends EnrichedEvent {
     return shouldReportGeneratedEventsOnCommit;
   }
 
+  protected boolean shouldInheritProgressIndexResolver() {
+    return true;
+  }
+
   protected void inheritProgressReportPolicy(final EnrichedEvent source) {
+    if (source instanceof PipeInsertionEvent
+        && ((PipeInsertionEvent) source).shouldInheritProgressIndexResolver()) {
+      inheritProgressIndexResolver(source);
+    }
     if (source instanceof PipeInsertionEvent
         && !((PipeInsertionEvent) source).shouldReportGeneratedEventsOnCommit()) {
       skipReportOnCommitAndGeneratedEvents();

@@ -19,7 +19,6 @@
 
 package org.apache.iotdb.commons.pipe.agent.task.progress.interval;
 
-import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.pipe.datastructure.interval.IntervalManager;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 
@@ -32,9 +31,7 @@ public class PipeCommitQueue {
         new PipeCommitInterval(
             event.getCommitId(),
             event.getCommitId(),
-            event.isShouldReportOnCommit()
-                ? event.getProgressIndex()
-                : MinimumProgressIndex.INSTANCE,
+            event.resolveProgressIndexForCommit(),
             event.getOnCommittedHooks(),
             event.getPipeTaskMeta());
     intervalManager.addInterval(interval);

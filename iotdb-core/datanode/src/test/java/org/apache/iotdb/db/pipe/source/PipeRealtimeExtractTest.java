@@ -45,6 +45,7 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.agent.task.connection.PipeEventCollector;
 import org.apache.iotdb.db.pipe.event.common.deletion.PipeDeleteDataNodeEvent;
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeInsertNodeTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.realtime.PipeRealtimeEvent;
@@ -87,6 +88,7 @@ import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -110,6 +112,7 @@ public class PipeRealtimeExtractTest {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeRealtimeExtractTest.class);
   private static final String TEST_PIPE_NAME = "test_degraded_status_pipe";
+  private static final String CONSENSUS_TEST_PIPE_NAME = "__consensus.unit_test";
   private static final long TEST_PIPE_CREATION_TIME = 1L;
   private static final String TEST_REFERENCE_HOLDER = PipeRealtimeExtractTest.class.getName();
   private static final String DATABASE = "root.sg";
@@ -1352,7 +1355,9 @@ public class PipeRealtimeExtractTest {
       final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) source.supply();
       file.bindTsFileDedupScopeID(source.getTsFileDedupScopeID());
       commitSuppliedEvent(file, manager);
-      Assert.assertEquals(pending.getMaxProgressIndex(), meta.getProgressIndex());
+      // The guarded report (1,3) is merged into the pending file's commit, so progress does not
+      // stop at the pending file's own (1,2).
+      Assert.assertEquals(new SimpleProgressIndex(1, 3), meta.getProgressIndex());
       extractReport(source, meta, 4);
       commitSuppliedEvent(source.supply(), manager);
       Assert.assertEquals(new SimpleProgressIndex(1, 4), meta.getProgressIndex());
@@ -1421,7 +1426,8 @@ public class PipeRealtimeExtractTest {
       file.bindTsFileDedupScopeID(source.getTsFileDedupScopeID());
       commitSuppliedEvent(file, manager);
       Assert.assertEquals(delete.getCommitId() + 1, file.getCommitId());
-      Assert.assertEquals(pending.getMaxProgressIndex(), meta.getProgressIndex());
+      // The guarded delete (1,3) is merged into the pending file's commit.
+      Assert.assertEquals(delete.getProgressIndex(), meta.getProgressIndex());
     } finally {
       manager.deregister(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1);
     }
@@ -1509,7 +1515,8 @@ public class PipeRealtimeExtractTest {
       extractTsFileForTest(source, meta, high, false);
       final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) source.supply();
       file.bindTsFileDedupScopeID(scope);
-      Assert.assertFalse(file.isShouldReportOnCommit());
+      Assert.assertTrue(file.isShouldReportOnCommit());
+      Assert.assertFalse(file.shouldReportGeneratedEventsOnCommit());
       final UnboundedBlockingPendingQueue<Event> output =
           new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
       final PipeEventCollector collector =
@@ -1532,8 +1539,172 @@ public class PipeRealtimeExtractTest {
       Assert.assertEquals(MinimumProgressIndex.INSTANCE, meta.getProgressIndex());
       Assert.assertFalse(keeper.containsTsFile(dataRegion1, scope, high.getTsFilePath()));
       Assert.assertTrue(keeper.containsTsFile(dataRegion1, scope, low.getTsFilePath()));
+
+      // Once the generated-tablet chain is complete, the guarded TsFile's progress is deferred.
+      // The older pending file's commit must still report the higher progress.
+      extractTsFileForTest(source, meta, low, false);
+      final PipeTsFileInsertionEvent lowEvent = (PipeTsFileInsertionEvent) source.supply();
+      lowEvent.bindTsFileDedupScopeID(scope);
+      commitSuppliedEvent(lowEvent, manager);
+      Assert.assertEquals(high.getMaxProgressIndex(), meta.getProgressIndex());
     } finally {
       manager.deregister(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1);
+    }
+  }
+
+  @Test
+  public void testDeferredProgressIsReportedAfterPendingTsFileRetires() throws Exception {
+    final PipeEventCommitManager manager = PipeEventCommitManager.getInstance();
+    manager.register(CONSENSUS_TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1, "test");
+    final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+    try (final PipeRealtimeDataRegionTsFileSource source =
+        createTsFileSourceForTest(CONSENSUS_TEST_PIPE_NAME, null, meta)) {
+      final PipeTsFileEpochProgressIndexAndFlushManager keeper =
+          PipeTsFileEpochProgressIndexAndFlushManager.getInstance();
+      final String scope = source.getTsFileDedupScopeID();
+      final TsFileResource low = createTreeTsFileResource("129-1-0-0.tsfile");
+      low.updateProgressIndex(new SimpleProgressIndex(0, 3));
+      keeper.registerResource(dataRegion1, scope, low);
+      final TsFileResource high = createTreeTsFileResource("129-2-0-0.tsfile");
+      high.updateProgressIndex(new SimpleProgressIndex(1, 2));
+
+      // Consensus pipes resolve the guard at commit time. The newer file remains reportable at
+      // supply time, but its commit returns Minimum while the older file is pending and stores the
+      // newer progress for a later commit.
+      extractTsFileForTest(source, meta, high, false, CONSENSUS_TEST_PIPE_NAME);
+      final PipeTsFileInsertionEvent highEvent = (PipeTsFileInsertionEvent) source.supply();
+      highEvent.bindTsFileDedupScopeID(scope);
+      Assert.assertTrue(highEvent.isShouldReportOnCommit());
+      commitSuppliedEvent(highEvent, manager);
+      Assert.assertEquals(MinimumProgressIndex.INSTANCE, meta.getProgressIndex());
+      Assert.assertFalse(keeper.containsTsFile(dataRegion1, scope, high.getTsFilePath()));
+      Assert.assertTrue(keeper.containsTsFile(dataRegion1, scope, low.getTsFilePath()));
+
+      // The older file's commit merges the deferred higher progress into its own commit, so one
+      // commit id covers both files and the final progress is (1, 2) rather than (0, 3).
+      extractTsFileForTest(source, meta, low, false, CONSENSUS_TEST_PIPE_NAME);
+      final PipeTsFileInsertionEvent lowEvent = (PipeTsFileInsertionEvent) source.supply();
+      lowEvent.bindTsFileDedupScopeID(scope);
+      Assert.assertTrue(lowEvent.isShouldReportOnCommit());
+      commitSuppliedEvent(lowEvent, manager);
+      Assert.assertEquals(high.getMaxProgressIndex(), meta.getProgressIndex());
+    } finally {
+      manager.deregister(CONSENSUS_TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1);
+    }
+  }
+
+  @Test
+  public void testGuardedInsertNodeTabletProgressIsMergedAtCommit() throws Exception {
+    final PipeEventCommitManager manager = PipeEventCommitManager.getInstance();
+    manager.register(CONSENSUS_TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1, "test");
+    final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+    try (final PipeRealtimeDataRegionTsFileSource source =
+        createTsFileSourceForTest(CONSENSUS_TEST_PIPE_NAME, null, meta)) {
+      final PipeTsFileEpochProgressIndexAndFlushManager keeper =
+          PipeTsFileEpochProgressIndexAndFlushManager.getInstance();
+      final String scope = source.getTsFileDedupScopeID();
+      final TsFileResource low = createTreeTsFileResource("130-1-0-0.tsfile");
+      low.updateProgressIndex(new SimpleProgressIndex(0, 3));
+      keeper.registerResource(dataRegion1, scope, low);
+      final TsFileResource highResource = createTreeTsFileResource("130-2-0-0.tsfile");
+      highResource.updateProgressIndex(new SimpleProgressIndex(1, 2));
+
+      final PipeRawTabletInsertionEvent tablet =
+          createRawTabletEventForTest(CONSENSUS_TEST_PIPE_NAME, meta, highResource);
+      Assert.assertTrue(tablet.increaseReferenceCount(TEST_REFERENCE_HOLDER));
+      final PipeRealtimeEvent wrapper = new PipeRealtimeEvent(tablet, null, null);
+      final Method maySkip =
+          PipeRealtimeDataRegionSource.class.getDeclaredMethod(
+              "maySkipProgressIndexForRealtimeEvent", PipeRealtimeEvent.class);
+      maySkip.setAccessible(true);
+      maySkip.invoke(source, wrapper);
+      Assert.assertTrue(tablet.isShouldReportOnCommit());
+
+      commitSuppliedEvent(tablet, manager);
+      Assert.assertEquals(MinimumProgressIndex.INSTANCE, meta.getProgressIndex());
+
+      extractTsFileForTest(source, meta, low, false, CONSENSUS_TEST_PIPE_NAME);
+      final PipeTsFileInsertionEvent lowEvent = (PipeTsFileInsertionEvent) source.supply();
+      lowEvent.bindTsFileDedupScopeID(scope);
+      commitSuppliedEvent(lowEvent, manager);
+      Assert.assertEquals(highResource.getMaxProgressIndex(), meta.getProgressIndex());
+    } finally {
+      manager.deregister(CONSENSUS_TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1);
+    }
+  }
+
+  @Test
+  public void testGuardedInsertNodeSplitPropagatesResolver() throws Exception {
+    final PipeEventCommitManager manager = PipeEventCommitManager.getInstance();
+    manager.register(CONSENSUS_TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1, "test");
+    final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+    try (final PipeRealtimeDataRegionTsFileSource source =
+        createTsFileSourceForTest(CONSENSUS_TEST_PIPE_NAME, null, meta)) {
+      final PipeTsFileEpochProgressIndexAndFlushManager keeper =
+          PipeTsFileEpochProgressIndexAndFlushManager.getInstance();
+      final String scope = source.getTsFileDedupScopeID();
+      final TsFileResource low = createTreeTsFileResource("131-1-0-0.tsfile");
+      low.updateProgressIndex(new SimpleProgressIndex(0, 3));
+      keeper.registerResource(dataRegion1, scope, low);
+
+      final InsertRowNode insertNode =
+          new InsertRowNode(
+              new PlanNodeId("guarded-insert-node"),
+              new PartialPath(device),
+              false,
+              new String[] {"a"},
+              new TSDataType[] {TSDataType.INT32},
+              new MeasurementSchema[] {new MeasurementSchema("a", TSDataType.INT32)},
+              0,
+              new Object[] {1},
+              false);
+      insertNode.setProgressIndex(new SimpleProgressIndex(1, 2));
+      final PipeRealtimeEvent boundParent =
+          bindToTestPipe(
+              new PipeRealtimeEvent(
+                  new PipeInsertNodeTabletInsertionEvent(false, DATABASE, insertNode), null, null),
+              source,
+              meta,
+              CONSENSUS_TEST_PIPE_NAME);
+      final PipeInsertNodeTabletInsertionEvent parent =
+          (PipeInsertNodeTabletInsertionEvent) boundParent.getEvent();
+      final PipeRealtimeEvent wrapper = new PipeRealtimeEvent(parent, null, null);
+      final Method maySkip =
+          PipeRealtimeDataRegionSource.class.getDeclaredMethod(
+              "maySkipProgressIndexForRealtimeEvent", PipeRealtimeEvent.class);
+      maySkip.setAccessible(true);
+      maySkip.invoke(source, wrapper);
+      Assert.assertTrue(parent.isShouldReportOnCommit());
+      Assert.assertTrue(parent.shouldParseTimeOrPattern());
+      Assert.assertEquals(CONSENSUS_TEST_PIPE_NAME, parent.getPipeName());
+      Assert.assertEquals(new SimpleProgressIndex(1, 2), parent.getProgressIndex());
+
+      final UnboundedBlockingPendingQueue<Event> output =
+          new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
+      final PipeEventCollector collector =
+          new PipeEventCollector(
+              output,
+              TEST_PIPE_CREATION_TIME,
+              dataRegion1,
+              source.getSourceId(),
+              false,
+              false,
+              false);
+      collector.collect(parent);
+      Assert.assertTrue(output.size() > 0);
+      while (output.size() > 0) {
+        final PipeRawTabletInsertionEvent child = (PipeRawTabletInsertionEvent) output.directPoll();
+        Assert.assertTrue(child.decreaseReferenceCount(TEST_REFERENCE_HOLDER, true));
+      }
+      Assert.assertEquals(MinimumProgressIndex.INSTANCE, meta.getProgressIndex());
+
+      extractTsFileForTest(source, meta, low, false, CONSENSUS_TEST_PIPE_NAME);
+      final PipeTsFileInsertionEvent lowEvent = (PipeTsFileInsertionEvent) source.supply();
+      lowEvent.bindTsFileDedupScopeID(scope);
+      commitSuppliedEvent(lowEvent, manager);
+      Assert.assertEquals(new SimpleProgressIndex(1, 2), meta.getProgressIndex());
+    } finally {
+      manager.deregister(CONSENSUS_TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1);
     }
   }
 
@@ -2122,6 +2293,14 @@ public class PipeRealtimeExtractTest {
 
   private PipeRealtimeDataRegionTsFileSource createTsFileSourceForTest(
       final String regionLevelDowngradingKey, final PipeTaskMeta pipeTaskMeta) throws Exception {
+    return createTsFileSourceForTest(TEST_PIPE_NAME, regionLevelDowngradingKey, pipeTaskMeta);
+  }
+
+  private PipeRealtimeDataRegionTsFileSource createTsFileSourceForTest(
+      final String pipeName,
+      final String regionLevelDowngradingKey,
+      final PipeTaskMeta pipeTaskMeta)
+      throws Exception {
     final HashMap<String, String> attributes = new HashMap<>();
     attributes.put(PipeSourceConstant.EXTRACTOR_PATTERN_KEY, pattern1);
     if (regionLevelDowngradingKey != null) {
@@ -2134,7 +2313,7 @@ public class PipeRealtimeExtractTest {
         parameters,
         new PipeTaskRuntimeConfiguration(
             new PipeTaskSourceRuntimeEnvironment(
-                TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1, pipeTaskMeta)));
+                pipeName, TEST_PIPE_CREATION_TIME, dataRegion1, pipeTaskMeta)));
     return extractor;
   }
 
@@ -2143,11 +2322,21 @@ public class PipeRealtimeExtractTest {
       final PipeTaskMeta pipeTaskMeta,
       final TsFileResource resource,
       final boolean isLoaded) {
+    return extractTsFileForTest(extractor, pipeTaskMeta, resource, isLoaded, TEST_PIPE_NAME);
+  }
+
+  private PipeRealtimeEvent extractTsFileForTest(
+      final PipeRealtimeDataRegionSource extractor,
+      final PipeTaskMeta pipeTaskMeta,
+      final TsFileResource resource,
+      final boolean isLoaded,
+      final String pipeName) {
     final PipeRealtimeEvent event =
         bindToTestPipe(
             PipeRealtimeEventFactory.createRealtimeEvent(false, "root.sg", resource, isLoaded),
             extractor,
-            pipeTaskMeta);
+            pipeTaskMeta,
+            pipeName);
     Assert.assertTrue(event.increaseReferenceCount(TEST_REFERENCE_HOLDER));
     extractor.extract(event);
     return event;
@@ -2418,8 +2607,16 @@ public class PipeRealtimeExtractTest {
       final PipeRealtimeEvent event,
       final PipeRealtimeDataRegionSource extractor,
       final PipeTaskMeta pipeTaskMeta) {
+    return bindToTestPipe(event, extractor, pipeTaskMeta, TEST_PIPE_NAME);
+  }
+
+  private PipeRealtimeEvent bindToTestPipe(
+      final PipeRealtimeEvent event,
+      final PipeRealtimeDataRegionSource extractor,
+      final PipeTaskMeta pipeTaskMeta,
+      final String pipeName) {
     return event.shallowCopySelfAndBindPipeTaskMetaForProgressReport(
-        TEST_PIPE_NAME,
+        pipeName,
         TEST_PIPE_CREATION_TIME,
         pipeTaskMeta,
         extractor.getTreePattern(),
@@ -2451,6 +2648,31 @@ public class PipeRealtimeExtractTest {
     Assert.assertTrue(generatedTabletEvent.increaseReferenceCount(TEST_REFERENCE_HOLDER));
     Assert.assertTrue(tsFileEvent.decreaseReferenceCount(TEST_REFERENCE_HOLDER, false));
     commitSuppliedEvent(generatedTabletEvent, commitManager);
+  }
+
+  private PipeRawTabletInsertionEvent createRawTabletEventForTest(
+      final String pipeName, final PipeTaskMeta pipeTaskMeta, final TsFileResource sourceResource) {
+    final PipeTsFileInsertionEvent sourceTsFileEvent =
+        (PipeTsFileInsertionEvent)
+            PipeRealtimeEventFactory.createRealtimeEvent(false, DATABASE, sourceResource, false)
+                .getEvent();
+    final Tablet tablet =
+        new Tablet(
+            "root.sg.d.guarded-tablet",
+            Collections.singletonList(new MeasurementSchema("s", TSDataType.INT32)),
+            1);
+    return new PipeRawTabletInsertionEvent(
+        false,
+        DATABASE,
+        null,
+        null,
+        tablet,
+        false,
+        pipeName,
+        TEST_PIPE_CREATION_TIME,
+        pipeTaskMeta,
+        sourceTsFileEvent,
+        true);
   }
 
   private PipeRawTabletInsertionEvent createGeneratedTabletEvent(

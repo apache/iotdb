@@ -413,6 +413,10 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     return !resource.isEmpty();
   }
 
+  public String getTsFileResourcePath() {
+    return resource.getTsFilePath();
+  }
+
   @Override
   public File getTsFile() {
     return tsFile;
@@ -853,6 +857,13 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     copiedEvent.setTsFileParserPreAllocatedMemorySizeInBytes(
         tsFileParserPreAllocatedMemorySizeInBytes);
     return copiedEvent;
+  }
+
+  @Override
+  protected boolean shouldInheritProgressIndexResolver() {
+    // Generated tablets of a TsFile must wait for the whole parent TsFile chain instead of
+    // inheriting the parent's own commit-time resolver.
+    return false;
   }
 
   @Override

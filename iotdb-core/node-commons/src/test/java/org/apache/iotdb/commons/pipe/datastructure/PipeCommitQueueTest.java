@@ -61,6 +61,20 @@ public class PipeCommitQueueTest {
     pipeCommitQueue.offer(new TestEnrichedEvent(6, null));
   }
 
+  @Test
+  public void testCommitQueueUsesResolverForCommitProgress() {
+    final PipeCommitQueue pipeCommitQueue = new PipeCommitQueue();
+    pipeCommitQueue.offer(new TestEnrichedEvent(1, new IoTProgressIndex(0, 1L)));
+    Assert.assertEquals(new IoTProgressIndex(0, 1L), pipeTaskMeta.getProgressIndex());
+
+    final TestEnrichedEvent resolvedEvent = new TestEnrichedEvent(2, new IoTProgressIndex(0, 2L));
+    resolvedEvent.setShouldReportOnCommit(false);
+    resolvedEvent.setProgressIndexResolver(event -> new IoTProgressIndex(0, 3L));
+    pipeCommitQueue.offer(resolvedEvent);
+
+    Assert.assertEquals(new IoTProgressIndex(0, 3L), pipeTaskMeta.getProgressIndex());
+  }
+
   private class TestEnrichedEvent extends EnrichedEvent {
     private ProgressIndex progressIndex;
 
