@@ -598,15 +598,20 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
 
     final boolean transferMod =
         Objects.nonNull(modFile) && clientManager.supportModsIfIsDataNodeReceiver();
+    final EnrichedEvent memoryAssigner =
+        pipeName2WeightMap.size() == 1 && events.iterator().hasNext()
+            ? events.iterator().next()
+            : null;
     TPipeTransferResp resp = null;
     for (int attempt = 0; attempt < 2; attempt++) {
       final boolean crcEnabled = attempt > 0;
       if (transferMod
-          && !transferFilePieces(pipeName2WeightMap, modFile, clientAndStatus, true, crcEnabled)) {
+          && !transferFilePieces(
+              pipeName2WeightMap, modFile, clientAndStatus, true, crcEnabled, memoryAssigner)) {
         return;
       }
       if (!transferFilePieces(
-          pipeName2WeightMap, tsFile, clientAndStatus, transferMod, crcEnabled)) {
+          pipeName2WeightMap, tsFile, clientAndStatus, transferMod, crcEnabled, memoryAssigner)) {
         return;
       }
       resp =
@@ -742,7 +747,7 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       final Pair<IoTDBSyncClient, Boolean> clientAndStatus,
       final boolean isMultiFile)
       throws PipeException, IOException {
-    return transferFilePieces(pipe2WeightMap, file, clientAndStatus, isMultiFile, false);
+    return transferFilePieces(pipe2WeightMap, file, clientAndStatus, isMultiFile, false, null);
   }
 
   private boolean transferFilePieces(
@@ -750,7 +755,8 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       final File file,
       final Pair<IoTDBSyncClient, Boolean> clientAndStatus,
       final boolean isMultiFile,
-      final boolean crcEnabled)
+      final boolean crcEnabled,
+      final EnrichedEvent memoryAssigner)
       throws PipeException, IOException {
     final int readFileBufferSize = getReadFileBufferSize(file);
     try (final PipeTsFileMemoryBlock ignored =
@@ -759,7 +765,9 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
                     IoTDBDataRegionSyncSink.class.getSimpleName(),
                     readFileBufferSize,
                     PipeMemoryBlockCategory.SINK,
-                    IoTDBDataRegionSyncSink.class.getSimpleName());
+                    memoryAssigner == null
+                        ? IoTDBDataRegionSyncSink.class.getSimpleName()
+                        : memoryAssigner);
         final RandomAccessFile reader = new RandomAccessFile(file, "r")) {
       final byte[] readBuffer = new byte[readFileBufferSize];
       long position = 0;

@@ -429,9 +429,19 @@ public class IoTConsensusV2SyncSink extends IoTDBSink {
       // 1. Transfer tsFile, and mod file if exists
       if (pipeTsFileInsertionEvent.isWithMod()) {
         transferFilePieces(
-            modFile, syncIoTConsensusV2ServiceClient, true, tCommitId, tConsensusGroupId);
+            modFile,
+            syncIoTConsensusV2ServiceClient,
+            true,
+            tCommitId,
+            tConsensusGroupId,
+            pipeTsFileInsertionEvent);
         transferFilePieces(
-            tsFile, syncIoTConsensusV2ServiceClient, true, tCommitId, tConsensusGroupId);
+            tsFile,
+            syncIoTConsensusV2ServiceClient,
+            true,
+            tCommitId,
+            tConsensusGroupId,
+            pipeTsFileInsertionEvent);
         // 2. Transfer file seal signal with mod, which means the file is transferred completely
         resp =
             syncIoTConsensusV2ServiceClient.iotConsensusV2Transfer(
@@ -447,7 +457,12 @@ public class IoTConsensusV2SyncSink extends IoTDBSink {
                     thisDataNodeId));
       } else {
         transferFilePieces(
-            tsFile, syncIoTConsensusV2ServiceClient, false, tCommitId, tConsensusGroupId);
+            tsFile,
+            syncIoTConsensusV2ServiceClient,
+            false,
+            tCommitId,
+            tConsensusGroupId,
+            pipeTsFileInsertionEvent);
         // 2. Transfer file seal signal without mod, which means the file is transferred completely
         resp =
             syncIoTConsensusV2ServiceClient.iotConsensusV2Transfer(
@@ -493,7 +508,8 @@ public class IoTConsensusV2SyncSink extends IoTDBSink {
       final SyncIoTConsensusV2ServiceClient syncIoTConsensusV2ServiceClient,
       final boolean isMultiFile,
       final TCommitId tCommitId,
-      final TConsensusGroupId tConsensusGroupId)
+      final TConsensusGroupId tConsensusGroupId,
+      final PipeTsFileInsertionEvent pipeTsFileInsertionEvent)
       throws PipeException, IOException {
     final int readFileBufferSize = getReadFileBufferSize(file);
     try (final PipeTsFileMemoryBlock ignored =
@@ -502,7 +518,7 @@ public class IoTConsensusV2SyncSink extends IoTDBSink {
                     IoTConsensusV2SyncSink.class.getSimpleName(),
                     readFileBufferSize,
                     PipeMemoryBlockCategory.SINK,
-                    IoTConsensusV2SyncSink.class.getSimpleName());
+                    pipeTsFileInsertionEvent);
         final RandomAccessFile reader = new RandomAccessFile(file, "r")) {
       final byte[] readBuffer = new byte[readFileBufferSize];
       long position = 0;

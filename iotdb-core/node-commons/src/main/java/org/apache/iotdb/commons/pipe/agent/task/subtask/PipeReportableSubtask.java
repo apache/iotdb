@@ -32,6 +32,7 @@ import org.apache.iotdb.rpc.TSStatusCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
@@ -67,6 +68,10 @@ public abstract class PipeReportableSubtask extends PipeSubtask {
     if (isClosed.get()) {
       LOGGER.info(PipeMessages.ON_FAILURE_IGNORED_PIPE_DROPPED, throwable);
       clearReferenceCountAndReleaseLastEvent(null);
+      return;
+    }
+
+    if (isCancellation(throwable)) {
       return;
     }
 
@@ -106,6 +111,20 @@ public abstract class PipeReportableSubtask extends PipeSubtask {
       final String message = current.getMessage();
       if (message != null && AUTHENTICATION_FAILURE_STATUS_CODE_PATTERN.matcher(message).find()) {
         return true;
+      }
+      current = current.getCause();
+    }
+    return false;
+  }
+
+  private static boolean isCancellation(final Throwable throwable) {
+    Throwable current = throwable;
+    while (current != null) {
+      if (current instanceof CancellationException) {
+        return true;
+      }
+      if (current.getCause() == current) {
+        return false;
       }
       current = current.getCause();
     }

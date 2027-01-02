@@ -515,10 +515,12 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
             ? PipeTransferTsFileSealWithModReq.generateConversionTaskId(
                 getSinkTaskId(), events, dataBaseName, outputIndex, Objects.nonNull(modFile))
             : null;
+    final EnrichedEvent memoryAssigner =
+        pipe2WeightMap.size() == 1 && events.iterator().hasNext() ? events.iterator().next() : null;
 
     if (Objects.nonNull(modFile)) {
-      if (!transferFilePieces(pipe2WeightMap, modFile, socket, true)
-          || !transferFilePieces(pipe2WeightMap, tsFile, socket, true)) {
+      if (!transferFilePieces(pipe2WeightMap, modFile, socket, true, memoryAssigner)
+          || !transferFilePieces(pipe2WeightMap, tsFile, socket, true, memoryAssigner)) {
         return;
       }
       if (!sendWeighted(
@@ -542,7 +544,7 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
         LOGGER.info(DataNodePipeMessages.SUCCESSFULLY_TRANSFERRED_FILE, tsFile);
       }
     } else {
-      if (!transferFilePieces(pipe2WeightMap, tsFile, socket, false)) {
+      if (!transferFilePieces(pipe2WeightMap, tsFile, socket, false, memoryAssigner)) {
         return;
       }
       if (!sendWeighted(
@@ -570,7 +572,8 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
       final Map<Pair<String, Long>, Double> pipe2WeightMap,
       final File file,
       final AirGapSocket socket,
-      final boolean isMultiFile)
+      final boolean isMultiFile,
+      final EnrichedEvent memoryAssigner)
       throws PipeException, IOException {
     final int readFileBufferSize = getReadFileBufferSize(file);
     try (final PipeTsFileMemoryBlock ignored =
@@ -579,7 +582,9 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
                     IoTDBDataRegionAirGapSink.class.getSimpleName(),
                     readFileBufferSize,
                     PipeMemoryBlockCategory.SINK,
-                    IoTDBDataRegionAirGapSink.class.getSimpleName());
+                    memoryAssigner == null
+                        ? IoTDBDataRegionAirGapSink.class.getSimpleName()
+                        : memoryAssigner);
         final RandomAccessFile reader = new RandomAccessFile(file, "r")) {
       final byte[] readBuffer = new byte[readFileBufferSize];
       long position = 0;

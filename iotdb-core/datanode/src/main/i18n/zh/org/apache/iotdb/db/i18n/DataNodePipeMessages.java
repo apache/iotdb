@@ -1340,6 +1340,9 @@ public final class DataNodePipeMessages {
       "forceResize：无法对 null 或已释放的内存块进行 resize";
   public static final String FORCERESIZE_INTERRUPTED_WHILE_WAITING_FOR_AVAILABLE_MEMORY =
       "forceResize：等待可用内存时被中断";
+  public static final String
+      EXCEPTION_PIPE_MEMORY_ALLOCATION_WAS_CANCELLED_BECAUSE_ITS_OWNER_IS_NO_LONGER_ACTIVE_355AA46D =
+          "Pipe 内存归属对象已不再活动，内存申请已取消。";
   public static final String INTERRUPTED_WHILE_WAITING_FOR_THE_LOCK = "等待锁时被中断。";
   public static final String IS_RELEASED_AFTER_THREAD_INTERRUPTION =
       "{} 在线程中断后已被释放。";

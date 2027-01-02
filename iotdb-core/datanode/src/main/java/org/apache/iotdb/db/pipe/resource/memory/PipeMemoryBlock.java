@@ -64,6 +64,7 @@ public class PipeMemoryBlock implements AutoCloseable {
   private final AtomicReference<String> assigner = new AtomicReference<>();
   private volatile String assignerEventType;
   private volatile PipeOwner pipeOwner;
+  private volatile Integer pipeRegionId;
 
   private final AtomicLong memoryUsageInBytes = new AtomicLong(0);
   private final AtomicLong unaccountedMemoryUsageInBytes = new AtomicLong(0);
@@ -185,6 +186,7 @@ public class PipeMemoryBlock implements AutoCloseable {
       final EnrichedEvent event = (EnrichedEvent) assignerObject;
       assignerEventType = event.getClass().getSimpleName();
       setPipeOwner(event.getPipeName(), event.getCreationTime());
+      pipeRegionId = event.getRegionId() < 0 ? null : event.getRegionId();
     } else {
       assignerEventType = null;
     }
@@ -200,6 +202,7 @@ public class PipeMemoryBlock implements AutoCloseable {
     if (hasSamePipeOwner(pipeName, creationTime)) {
       return this;
     }
+    pipeRegionId = null;
     final PipeOwner newPipeOwner = pipeName == null ? null : new PipeOwner(pipeName, creationTime);
     pipeMemoryManager.updatePipeOwner(this, newPipeOwner);
     return this;
@@ -223,6 +226,11 @@ public class PipeMemoryBlock implements AutoCloseable {
   PipeOwner getPipeOwner() {
     final PipeOwner owner = pipeOwner;
     return owner != null || parent == null ? owner : parent.getPipeOwner();
+  }
+
+  Integer getPipeRegionId() {
+    final Integer regionId = pipeRegionId;
+    return regionId != null || parent == null ? regionId : parent.getPipeRegionId();
   }
 
   static final class PipeOwner {

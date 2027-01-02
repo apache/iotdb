@@ -150,7 +150,12 @@ public class PipeDataNodeTaskBuilder {
             PipeType.SUBSCRIPTION.equals(pipeType));
 
     return new PipeDataNodeTask(
-        pipeStaticMeta.getPipeName(), regionId, sourceStage, processorStage, sinkStage);
+        pipeStaticMeta.getPipeName(),
+        pipeStaticMeta.getCreationTime(),
+        regionId,
+        sourceStage,
+        processorStage,
+        sinkStage);
   }
 
   private UserEntity getSourceUserEntity(final PipeParameters sourceParameters) {
