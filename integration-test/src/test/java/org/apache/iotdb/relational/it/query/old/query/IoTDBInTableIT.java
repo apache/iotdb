@@ -74,6 +74,11 @@ public abstract class IoTDBInTableIT extends IoTDBOldQueryITBase {
         "CREATE TABLE dynamic_in (id STRING TAG, x DOUBLE FIELD, y DOUBLE FIELD)",
         "INSERT INTO dynamic_in(time, id, x, y) VALUES "
             + "(1, 'd', 1.0, 2.0), (2, 'd', -2.0, 0.0), (3, 'd', 1.0, 1.0), (4, 'd', 99.0, NULL)",
+        "CREATE TABLE mixed_in (i INT32 FIELD, l INT64 FIELD, d DOUBLE FIELD)",
+        "INSERT INTO mixed_in(time, i, l, d) VALUES (1, 30, 4294967326, 30.5)",
+        "INSERT INTO mixed_in(time, i, l, d) VALUES "
+            + "(2, 29, 9223372036854775807, 9223372036854775808.0)",
+        "INSERT INTO mixed_in(time, i, l, d) VALUES (3, 28, 28, 28.0)",
       };
 
   @Test
@@ -121,6 +126,22 @@ public abstract class IoTDBInTableIT extends IoTDBOldQueryITBase {
         new String[] {"x"},
         new String[] {"-2.0,"},
         DATABASE_NAME);
+  }
+
+  @Test
+  public void testDynamicInDoesNotNarrowCandidate() {
+    String[] header = new String[] {"i"};
+    // (int) 4294967326 == 30
+    tableResultSetEqualTest(
+        "SELECT i FROM mixed_in WHERE i IN (20, l)", header, new String[] {"28,"}, DATABASE_NAME);
+    // (int) 30.5 == 30
+    tableResultSetEqualTest(
+        "SELECT i FROM mixed_in WHERE i IN (20, d)", header, new String[] {"28,"}, DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT i FROM mixed_in WHERE i IN (20, i + 0.5)", header, new String[] {}, DATABASE_NAME);
+    // (long) 9223372036854775808.0 == 9223372036854775807
+    tableResultSetEqualTest(
+        "SELECT i FROM mixed_in WHERE l IN (0, d)", header, new String[] {"28,"}, DATABASE_NAME);
   }
 
   @Test
