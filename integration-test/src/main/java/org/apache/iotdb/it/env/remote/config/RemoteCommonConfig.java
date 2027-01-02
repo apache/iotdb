@@ -359,6 +359,12 @@ public class RemoteCommonConfig implements CommonConfig {
   }
 
   @Override
+  public CommonConfig setPipeMemoryMaxUsagePerPipePercentage(
+      double pipeMemoryMaxUsagePerPipePercentage) {
+    return this;
+  }
+
+  @Override
   public CommonConfig setIsPipeEnableMemoryCheck(boolean isPipeEnableMemoryCheck) {
     return this;
   }

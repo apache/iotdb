@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.resource.memory;
 
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.memory.AtomicLongMemoryBlock;
 import org.apache.iotdb.commons.memory.MemoryBlockType;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
@@ -51,12 +52,16 @@ public class PipeMemoryManagerTest {
   private int originalGlobalLimit;
   private int originalPerPipeRegionLimit;
   private long originalParserMemoryInBytes;
+  private int originalTabletSizeInBytes;
+  private double originalPerPipeMemoryUsagePercentage;
 
   @Before
   public void setUp() {
     originalGlobalLimit = commonConfig.getPipeTsFileParserInFlightMaxNum();
     originalPerPipeRegionLimit = commonConfig.getPipeTsFileParserInFlightMaxNumPerPipeRegion();
     originalParserMemoryInBytes = commonConfig.getPipeTsFileParserMemory();
+    originalTabletSizeInBytes = commonConfig.getPipeDataStructureTabletSizeInBytes();
+    originalPerPipeMemoryUsagePercentage = commonConfig.getPipeMemoryMaxUsagePerPipePercentage();
     commonConfig.setPipeTsFileParserMemory(1);
   }
 
@@ -76,6 +81,8 @@ public class PipeMemoryManagerTest {
     commonConfig.setPipeTsFileParserInFlightMaxNum(originalGlobalLimit);
     commonConfig.setPipeTsFileParserInFlightMaxNumPerPipeRegion(originalPerPipeRegionLimit);
     commonConfig.setPipeTsFileParserMemory(originalParserMemoryInBytes);
+    commonConfig.setPipeDataStructureTabletSizeInBytes(originalTabletSizeInBytes);
+    commonConfig.setPipeMemoryMaxUsagePerPipePercentage(originalPerPipeMemoryUsagePercentage);
   }
 
   @Test
@@ -944,6 +951,86 @@ public class PipeMemoryManagerTest {
           0, manager.getUsedMemorySizeInBytesByPipe("pipe", 1, PipeMemoryBlockCategory.EVENT));
     } finally {
       blocks.forEach(PipeMemoryBlock::close);
+    }
+  }
+
+  @Test
+  public void testPerPipeWatermarkCombinesParserReservationsAndTablets() {
+    commonConfig.setPipeTsFileParserInFlightMaxNum(4);
+    commonConfig.setPipeDataStructureTabletSizeInBytes(100);
+    commonConfig.setPipeMemoryMaxUsagePerPipePercentage(0.3);
+    final PipeMemoryManager manager =
+        new PipeMemoryManager(
+            new AtomicLongMemoryBlock("watermark-test", null, 1_000, MemoryBlockType.DYNAMIC),
+            () -> 0);
+    final PipeMemoryBlock historyEventBlock =
+        manager.forceAllocate("history-event", 0, PipeMemoryBlockCategory.EVENT, null);
+    final PipeMemoryBlock realtimeEventBlock =
+        manager.forceAllocate("realtime-event", 0, PipeMemoryBlockCategory.EVENT, null);
+    historyEventBlock.setPipeOwner("history", 1);
+    realtimeEventBlock.setPipeOwner("realtime", 1);
+    final TsFileParserMemoryReservation historyParser = new TsFileParserMemoryReservation();
+    final TsFileParserMemoryReservation historySecondParser = new TsFileParserMemoryReservation();
+    final TsFileParserMemoryReservation realtimeParser = new TsFileParserMemoryReservation();
+    boolean historyParserReserved = false;
+    boolean realtimeParserReserved = false;
+
+    try {
+      historyParserReserved =
+          manager.tryReserveTsFileParserMemory("history", 1, "0", historyParser);
+      Assert.assertTrue(historyParserReserved);
+      final PipeTabletMemoryBlock historyTablet =
+          manager.forceAllocateForTabletWithRetry(
+              "history-tablet", 268, historyEventBlock, historyEventBlock);
+      Assert.assertThrows(
+          PipeRuntimeOutOfMemoryCriticalException.class,
+          () ->
+              manager.forceAllocate(
+                  "history-parser-over-limit",
+                  33,
+                  PipeMemoryBlockCategory.PARSER,
+                  null,
+                  historyEventBlock));
+      Assert.assertThrows(
+          PipeRuntimeOutOfMemoryCriticalException.class,
+          () ->
+              manager.forceAllocateForTabletWithRetry(
+                  "history-tablet-over-limit", 32, historyEventBlock, historyEventBlock));
+      final PipeMemoryBlock historyParserBlock =
+          manager.forceAllocate(
+              "history-parser", 0, PipeMemoryBlockCategory.PARSER, null, historyEventBlock);
+      Assert.assertTrue(manager.tryResize(historyParserBlock, 32));
+      Assert.assertFalse(manager.tryResize(historyParserBlock, 33));
+      Assert.assertThrows(
+          PipeRuntimeOutOfMemoryCriticalException.class,
+          () -> manager.forceResize(historyParserBlock, 33));
+      Assert.assertFalse(manager.tryResize(historyTablet, 269));
+      Assert.assertFalse(
+          manager.tryReserveTsFileParserMemory("history", 1, "0", historySecondParser));
+
+      realtimeParserReserved =
+          manager.tryReserveTsFileParserMemory("realtime", 1, "0", realtimeParser);
+      Assert.assertTrue(realtimeParserReserved);
+      final PipeTabletMemoryBlock realtimeTablet =
+          manager.forceAllocateForTabletWithRetry(
+              "realtime-tablet", 100, realtimeEventBlock, realtimeEventBlock);
+      Assert.assertEquals(100, realtimeTablet.getMemoryUsageInBytes());
+      Assert.assertEquals(
+          268,
+          manager.getUsedMemorySizeInBytesByPipe("history", 1, PipeMemoryBlockCategory.TABLET));
+      Assert.assertEquals(
+          100,
+          manager.getUsedMemorySizeInBytesByPipe("realtime", 1, PipeMemoryBlockCategory.TABLET));
+    } finally {
+      manager.cancelTsFileParserMemoryReservation("history", 1, "0", historySecondParser);
+      if (historyParserReserved) {
+        manager.releaseTsFileParserMemory("history", 1, "0");
+      }
+      if (realtimeParserReserved) {
+        manager.releaseTsFileParserMemory("realtime", 1, "0");
+      }
+      historyEventBlock.close();
+      realtimeEventBlock.close();
     }
   }
 

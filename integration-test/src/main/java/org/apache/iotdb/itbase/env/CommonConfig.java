@@ -157,6 +157,8 @@ public interface CommonConfig {
 
   CommonConfig setPipeMemoryManagementEnabled(boolean pipeMemoryManagementEnabled);
 
+  CommonConfig setPipeMemoryMaxUsagePerPipePercentage(double pipeMemoryMaxUsagePerPipePercentage);
+
   CommonConfig setIsPipeEnableMemoryCheck(boolean isPipeEnableMemoryCheck);
 
   CommonConfig setSubscriptionOwnerLeaseDurationMsMin(long subscriptionOwnerLeaseDurationMsMin);

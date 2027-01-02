@@ -35,6 +35,7 @@ public class PipeDescriptorTest {
   private int originalRequestSliceThresholdBytes;
   private int originalPreAuthCompressedMaxDecompressedLengthInBytes;
   private int originalAirGapUdpSocketBufferSizeInBytes;
+  private double originalPipeMemoryMaxUsagePerPipePercentage;
 
   @Before
   public void setUp() {
@@ -43,6 +44,7 @@ public class PipeDescriptorTest {
         config.getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes();
     originalAirGapUdpSocketBufferSizeInBytes =
         config.getPipeAirGapReceiverUdpSocketBufferSizeInBytes();
+    originalPipeMemoryMaxUsagePerPipePercentage = config.getPipeMemoryMaxUsagePerPipePercentage();
   }
 
   @After
@@ -52,6 +54,7 @@ public class PipeDescriptorTest {
         originalPreAuthCompressedMaxDecompressedLengthInBytes);
     config.setPipeAirGapReceiverUdpSocketBufferSizeInBytes(
         originalAirGapUdpSocketBufferSizeInBytes);
+    config.setPipeMemoryMaxUsagePerPipePercentage(originalPipeMemoryMaxUsagePerPipePercentage);
   }
 
   @Test
@@ -97,6 +100,26 @@ public class PipeDescriptorTest {
   }
 
   @Test
+  public void testPerPipeMemoryWatermarkIsLoadedFromGlobalProperties() {
+    final CommonConfig isolatedConfig = CommonConfig.createDefaultConfig();
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty("pipe_memory_max_usage_per_pipe_percentage", "0.42");
+
+    PipeDescriptor.loadPipeInternalConfig(isolatedConfig, properties);
+
+    Assert.assertEquals(0.42, isolatedConfig.getPipeMemoryMaxUsagePerPipePercentage(), 0.0);
+  }
+
+  @Test
+  public void testPerPipeMemoryWatermarkRejectsOutOfRangeValues() {
+    final CommonConfig isolatedConfig = CommonConfig.createDefaultConfig();
+
+    Assert.assertThrows(
+        IllegalArgumentException.class,
+        () -> isolatedConfig.setPipeMemoryMaxUsagePerPipePercentage(1.01));
+  }
+
+  @Test
   public void testPipeSendTsFileRateLimitKeepsDefaultOnInitialLoad() throws Exception {
     final CommonConfig isolatedConfig = CommonConfig.createDefaultConfig();
 
@@ -131,6 +154,7 @@ public class PipeDescriptorTest {
         defaultConfig.getPipeTsFileParserInFlightMaxNum() + 1);
     isolatedConfig.setPipeTsFileParserInFlightMaxNumPerPipeRegion(
         defaultConfig.getPipeTsFileParserInFlightMaxNumPerPipeRegion() + 1);
+    isolatedConfig.setPipeMemoryMaxUsagePerPipePercentage(0.42);
     isolatedConfig.setPipeAsyncSinkRetryMaxDurationMs(
         defaultConfig.getPipeAsyncSinkRetryMaxDurationMs() + 1);
     isolatedConfig.setPipeAsyncSinkRetryProbeIntervalMs(
@@ -160,6 +184,10 @@ public class PipeDescriptorTest {
     Assert.assertEquals(
         defaultConfig.getPipeTsFileParserInFlightMaxNumPerPipeRegion(),
         isolatedConfig.getPipeTsFileParserInFlightMaxNumPerPipeRegion());
+    Assert.assertEquals(
+        defaultConfig.getPipeMemoryMaxUsagePerPipePercentage(),
+        isolatedConfig.getPipeMemoryMaxUsagePerPipePercentage(),
+        0.0);
     Assert.assertEquals(
         defaultConfig.getPipeAsyncSinkRetryMaxDurationMs(),
         isolatedConfig.getPipeAsyncSinkRetryMaxDurationMs());

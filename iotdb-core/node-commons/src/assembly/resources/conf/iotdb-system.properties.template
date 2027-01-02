@@ -2172,6 +2172,14 @@ pipe_parser_input_buffer_size=262144
 # Datatype: int
 pipe_data_structure_tablet_size_in_bytes=16777216
 
+# Maximum share of non-floating Pipe memory that one pipe may use for TsFile parser working memory
+# and parser-generated tablets. The limit is at least one parser budget plus one tablet budget so a
+# single file can make progress when the Pipe memory pool is small.
+# effectiveMode: hot_reload
+# Datatype: double
+# Range: [0, 1]
+pipe_memory_max_usage_per_pipe_percentage=0.3
+
 # The connection timeout (in milliseconds) for the thrift client.
 # effectiveMode: restart
 # Datatype: int

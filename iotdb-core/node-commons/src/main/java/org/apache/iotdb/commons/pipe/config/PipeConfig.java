@@ -71,6 +71,10 @@ public class PipeConfig {
     return COMMON_CONFIG.getPipeTotalFloatingMemoryProportion();
   }
 
+  public double getPipeMemoryMaxUsagePerPipePercentage() {
+    return COMMON_CONFIG.getPipeMemoryMaxUsagePerPipePercentage();
+  }
+
   /////////////////////////////// Estimation ///////////////////////////////
 
   public boolean isPipeEnableMemoryCheck() {
@@ -524,6 +528,9 @@ public class PipeConfig {
     LOGGER.info(
         PipeMessages.CONFIG_PIPE_TOTAL_FLOATING_MEMORY_PROPORTION,
         getPipeTotalFloatingMemoryProportion());
+    LOGGER.info(
+        PipeMessages.CONFIG_PIPE_MEMORY_MAX_USAGE_PER_PIPE_PERCENTAGE,
+        getPipeMemoryMaxUsagePerPipePercentage());
 
     LOGGER.info(PipeMessages.CONFIG_IS_PIPE_ENABLE_MEMORY_CHECK, isPipeEnableMemoryCheck());
     LOGGER.info(PipeMessages.CONFIG_PIPE_TSFILE_PARSER_MEMORY, getTsFileParserMemory());
