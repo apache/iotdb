@@ -221,6 +221,7 @@ public class Util {
                 node.getAssignments(),
                 ImmutableList.of(),
                 node.getTagAndAttributeIndexMap(),
+                node.getVariantColumnsIndexMap(),
                 node.getScanOrder(),
                 node.getTimePredicate().orElse(null),
                 node.getPushDownPredicate(),

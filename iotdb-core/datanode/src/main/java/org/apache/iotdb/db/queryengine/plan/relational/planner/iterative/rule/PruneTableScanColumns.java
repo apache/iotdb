@@ -191,6 +191,7 @@ public class PruneTableScanColumns extends ProjectOffPushDownRule<TableScanNode>
                 newAssignments,
                 deviceTableScanNode.getDeviceEntries(),
                 deviceTableScanNode.getTagAndAttributeIndexMap(),
+                deviceTableScanNode.getVariantColumnsIndexMap(),
                 deviceTableScanNode.getScanOrder(),
                 deviceTableScanNode.getTimePredicate().orElse(null),
                 deviceTableScanNode.getPushDownPredicate(),

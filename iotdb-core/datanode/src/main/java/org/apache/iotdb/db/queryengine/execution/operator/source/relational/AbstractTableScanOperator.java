@@ -85,6 +85,10 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
 
   protected final List<IMeasurementSchema> measurementSchemas;
 
+  // Variant column index in VariantAlignedDeviceEntry.variantColumnTypes per measurement column,
+  // or -1 for a column that is not VARIANT; null when the scan has no VARIANT column.
+  protected final int[] variantColumnsIndexArray;
+
   protected final List<TSDataType> measurementColumnTSDataTypes;
 
   private TsBlockBuilder measurementDataBuilder;
@@ -114,6 +118,7 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
     this.measurementColumnNames = parameter.measurementColumnNames;
     this.allSensors = parameter.allSensors;
     this.measurementSchemas = parameter.measurementSchemas;
+    this.variantColumnsIndexArray = parameter.variantColumnsIndexArray;
     this.measurementColumnTSDataTypes =
         parameter.measurementSchemas.stream()
             .map(IMeasurementSchema::getType)
@@ -350,7 +355,10 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
             constructAlignedPath(
                 deviceEntry,
                 measurementColumnNames,
-                resolveMeasurementSchemas(deviceEntry, measurementColumnNames, measurementSchemas),
+                variantColumnsIndexArray != null
+                    ? resolveMeasurementSchemas(
+                        deviceEntry, measurementSchemas, variantColumnsIndexArray)
+                    : measurementSchemas,
                 allSensors));
       }
       currentLease =
@@ -409,7 +417,10 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
         constructAlignedPath(
             deviceEntry,
             measurementColumnNames,
-            resolveMeasurementSchemas(deviceEntry, measurementColumnNames, measurementSchemas),
+            variantColumnsIndexArray != null
+                ? resolveMeasurementSchemas(
+                    deviceEntry, measurementSchemas, variantColumnsIndexArray)
+                : measurementSchemas,
             allSensors);
     this.seriesScanUtil =
         new AlignedSeriesScanUtil(
@@ -432,30 +443,29 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
 
   /**
    * Substitutes each VARIANT measurement schema with the device's bound physical scalar type, so
-   * the aligned scan reads the concrete chunks (and their statistics) written for that device. A
-   * device without a bound type (all values null) falls back to a scalar type that reads an empty
-   * column; the scan output is converted back into a VARIANT column keeping the device's type tag.
+   * the aligned scan reads the concrete chunks (and their statistics) written for that device. The
+   * scan output is restored into a VARIANT column keeping the device's type tag.
    */
   public static List<IMeasurementSchema> resolveMeasurementSchemas(
       DeviceEntry deviceEntry,
-      List<String> measurementColumnNames,
-      List<IMeasurementSchema> measurementSchemas) {
-    if (!(deviceEntry instanceof VariantAlignedDeviceEntry variantEntry)) {
-      return measurementSchemas;
-    }
+      List<IMeasurementSchema> measurementSchemas,
+      int[] variantColumnsIndexArray) {
+    // Only scans with VARIANT columns resolve their schemas, and their device entries are always
+    // produced with the device's variant column types attached.
+    VariantAlignedDeviceEntry variantEntry = (VariantAlignedDeviceEntry) deviceEntry;
     List<IMeasurementSchema> resolved = null;
     for (int i = 0; i < measurementSchemas.size(); i++) {
+      int variantColumnIndex = variantColumnsIndexArray[i];
+      if (variantColumnIndex < 0) {
+        continue;
+      }
       IMeasurementSchema schema = measurementSchemas.get(i);
-      if (schema.getType() != TSDataType.VARIANT) {
-        continue;
-      }
-      TSDataType physicalType = variantEntry.findVariantColumnType(measurementColumnNames.get(i));
-      if (physicalType == null
-          || physicalType == TSDataType.VARIANT
-          || physicalType == TSDataType.VECTOR) {
-        continue;
-      }
+      TSDataType physicalType = variantEntry.getVariantColumnType(variantColumnIndex);
       if (physicalType == TSDataType.UNKNOWN) {
+        // The device never bound a type for this VARIANT column (a type is bound on the first
+        // non-null write), so the column holds no data and reads as all null. The path schema still
+        // needs a concrete scalar type for metadata statistics and column builders, and any scalar
+        // behaves the same for an empty column; INT32 is the cheapest fixed-width one.
         physicalType = TSDataType.INT32;
       }
       if (resolved == null) {
@@ -490,6 +500,7 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
     public final List<String> measurementColumnNames;
     public final Set<String> allSensors;
     public final List<IMeasurementSchema> measurementSchemas;
+    public final int[] variantColumnsIndexArray;
     public final int maxTsBlockLineNum;
 
     public AbstractTableScanOperatorParameter(
@@ -506,6 +517,7 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
         SeriesScanOptions seriesScanOptions,
         List<String> measurementColumnNames,
         List<IMeasurementSchema> measurementSchemas,
+        int[] variantColumnsIndexArray,
         int maxTsBlockLineNum) {
       this.allSensors = allSensors;
       this.context = context;
@@ -520,6 +532,7 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
       this.seriesScanOptions = seriesScanOptions;
       this.measurementColumnNames = measurementColumnNames;
       this.measurementSchemas = measurementSchemas;
+      this.variantColumnsIndexArray = variantColumnsIndexArray;
       this.maxTsBlockLineNum = maxTsBlockLineNum;
     }
 
@@ -534,6 +547,7 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
         SeriesScanOptions seriesScanOptions,
         List<String> measurementColumnNames,
         List<IMeasurementSchema> measurementSchemas,
+        int[] variantColumnsIndexArray,
         int maxTsBlockLineNum) {
       this(
           allSensors,
@@ -549,6 +563,7 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
           seriesScanOptions,
           measurementColumnNames,
           measurementSchemas,
+          variantColumnsIndexArray,
           maxTsBlockLineNum);
     }
   }

@@ -26,7 +26,6 @@ import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
-import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.TableScanNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.FunctionKind;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
@@ -97,6 +96,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.analyzer.RelationType;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.Scope;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.IrTypeAnalyzer;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
 import org.apache.iotdb.db.queryengine.plan.relational.security.AllowAllAccessControl;
 
@@ -121,8 +121,8 @@ import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 /**
  * Re-infers the output types of expressions that consume VARIANT columns from the column superType
- * accumulated by fetchSchema (recorded as {@link VariantColumnSummary} on the {@link TableScanNode}
- * by PushPredicateIntoTableScan).
+ * accumulated by fetchSchema (recorded as {@link VariantColumnSummary} on the {@link
+ * DeviceTableScanNode} by PushPredicateIntoTableScan).
  *
  * <p>Analyze leaves VARIANT columns without validation and types every expression whose output type
  * depends on the VARIANT input as a {@code VARIANT} placeholder. This optimizer runs right after
@@ -221,7 +221,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
     }
 
     @Override
-    public Void visitTableScan(TableScanNode scanNode, Void ignored) {
+    public Void visitDeviceTableScan(DeviceTableScanNode scanNode, Void ignored) {
       refineScan(scanNode);
       if (scanNode.getPushDownPredicate() != null) {
         validatePredicate(scanNode.getPushDownPredicate());
@@ -847,7 +847,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
      * operators reading the column use (transformers through widening getters, comparators, the
      * predicate-to-filter conversion).
      */
-    private void refineScan(TableScanNode scanNode) {
+    private void refineScan(DeviceTableScanNode scanNode) {
       Map<String, Type> superTypes = new HashMap<>();
       for (VariantColumnSummary summary : scanNode.getVariantColumnSummaries()) {
         if (summary.getSuperType() != null) {

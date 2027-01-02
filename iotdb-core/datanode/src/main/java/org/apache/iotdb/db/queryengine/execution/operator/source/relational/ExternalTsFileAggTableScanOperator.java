@@ -22,18 +22,15 @@ package org.apache.iotdb.db.queryengine.execution.operator.source.relational;
 import org.apache.iotdb.commons.path.AlignedFullPath;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.execution.operator.OperatorContext;
-import org.apache.iotdb.db.queryengine.execution.operator.source.SeriesScanUtil;
 import org.apache.iotdb.db.queryengine.plan.relational.function.tvf.read_tsfile.ExternalTsFileQueryDataSource;
 import org.apache.iotdb.db.queryengine.plan.relational.function.tvf.read_tsfile.ExternalTsFileQueryResource;
 import org.apache.iotdb.db.queryengine.plan.relational.function.tvf.read_tsfile.ExternalTsFileQueryResource.DeviceTaskRunReader;
-import org.apache.iotdb.db.queryengine.plan.relational.metadata.AlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.storageengine.dataregion.read.IQueryDataSource;
 import org.apache.iotdb.db.storageengine.dataregion.read.QueryDataSource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 
 import org.apache.tsfile.file.metadata.AbstractAlignedTimeSeriesMetadata;
-import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.RamUsageEstimator;
 
 import java.io.IOException;
@@ -57,12 +54,18 @@ public class ExternalTsFileAggTableScanOperator extends DefaultAggTableScanOpera
   protected void constructAlignedSeriesScanUtil() {
     DeviceEntry deviceEntry =
         !hasCurrentRealDeviceEntry()
-            ? new AlignedDeviceEntry(SeriesScanUtil.EMPTY_DEVICE_ID, new Binary[0])
+            ? createEmptyDeviceEntry()
             : deviceEntries.get(currentDeviceIndex);
     this.seriesScanUtil =
         new ExternalTsFileSeriesScanUtil(
             constructAlignedPath(
-                deviceEntry, measurementColumnNames, measurementSchemas, allSensors),
+                deviceEntry,
+                measurementColumnNames,
+                variantColumnsIndexArray != null
+                    ? AbstractTableScanOperator.resolveMeasurementSchemas(
+                        deviceEntry, measurementSchemas, variantColumnsIndexArray)
+                    : measurementSchemas,
+                allSensors),
             scanOrder,
             seriesScanOptions,
             ((OperatorContext) operatorContext).getInstanceContext(),

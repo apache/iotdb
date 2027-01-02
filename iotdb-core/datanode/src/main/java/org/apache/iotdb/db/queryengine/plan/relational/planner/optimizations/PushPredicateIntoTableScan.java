@@ -781,6 +781,7 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
       final List<String> attributeColumns = new ArrayList<>();
       final List<String> variantColumns = new ArrayList<>();
       int attributeIndex = 0;
+      int variantIndex = 0;
       for (final Map.Entry<Symbol, ColumnSchema> entry :
           tableScanNode.getAssignments().entrySet()) {
         final Symbol columnSymbol = entry.getKey();
@@ -791,6 +792,7 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
         } else if (FIELD.equals(columnSchema.getColumnCategory())
             && VARIANT.equals(columnSchema.getType())) {
           variantColumns.add(columnSchema.getName());
+          tableScanNode.getVariantColumnsIndexMap().put(columnSymbol, variantIndex++);
         }
       }
 

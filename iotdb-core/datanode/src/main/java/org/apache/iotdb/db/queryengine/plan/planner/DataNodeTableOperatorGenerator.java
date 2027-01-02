@@ -458,6 +458,7 @@ public class DataNodeTableOperatorGenerator
         parameter.measurementColumnNames,
         parameter.measurementSchemas,
         parameter.allSensors,
+        null,
         TreeNonAlignedDeviceViewScanNode.class.getSimpleName());
 
     if (!parameter.generator.keepOffsetAndLimitOperatorAfterDeviceIterator()) {
@@ -921,6 +922,7 @@ public class DataNodeTableOperatorGenerator
     String timeColumnName;
     List<IMeasurementSchema> measurementSchemas;
     List<Symbol> measurementSchemaIndex2Symbol;
+    int[] variantColumnsIndexArray;
     int measurementColumnCount;
     int idx;
 
@@ -1018,6 +1020,20 @@ public class DataNodeTableOperatorGenerator
           }
         }
       }
+
+      // left null when the scan has no VARIANT column
+      Map<Symbol, Integer> variantColumnsIndexMap = node.getVariantColumnsIndexMap();
+      if (!variantColumnsIndexMap.isEmpty()) {
+        variantColumnsIndexArray = new int[measurementSchemas.size()];
+        Arrays.fill(variantColumnsIndexArray, -1);
+        for (int i = 0; i < measurementSchemaIndex2Symbol.size(); i++) {
+          Integer variantColumnIndex =
+              variantColumnsIndexMap.get(measurementSchemaIndex2Symbol.get(i));
+          if (variantColumnIndex != null) {
+            variantColumnsIndexArray[i] = variantColumnIndex;
+          }
+        }
+      }
     }
   }
 
@@ -1051,6 +1067,7 @@ public class DataNodeTableOperatorGenerator
         parameter.measurementColumnNames,
         parameter.measurementSchemas,
         parameter.allSensors,
+        parameter.variantColumnsIndexArray,
         TreeAlignedDeviceViewScanNode.class.getSimpleName());
 
     return treeAlignedDeviceViewScanOperator;
@@ -1063,6 +1080,7 @@ public class DataNodeTableOperatorGenerator
       List<String> measurementColumnNames,
       List<IMeasurementSchema> measurementSchemas,
       Set<String> allSensors,
+      int[] variantColumnsIndexArray,
       String planNodeName) {
 
     ((DataDriverContext) context.getDriverContext()).addSourceOperator(sourceOperator);
@@ -1093,8 +1111,10 @@ public class DataNodeTableOperatorGenerator
             constructAlignedPath(
                 deviceEntry,
                 measurementColumnNames,
-                AbstractTableScanOperator.resolveMeasurementSchemas(
-                    deviceEntry, measurementColumnNames, measurementSchemas),
+                variantColumnsIndexArray != null
+                    ? AbstractTableScanOperator.resolveMeasurementSchemas(
+                        deviceEntry, measurementSchemas, variantColumnsIndexArray)
+                    : measurementSchemas,
                 allSensors);
         ((DataDriverContext) context.getDriverContext()).addPath(alignedPath);
       }
@@ -1160,6 +1180,7 @@ public class DataNodeTableOperatorGenerator
         seriesScanOptions,
         measurementColumnNames,
         measurementSchemas,
+        commonParameter.variantColumnsIndexArray,
         maxTsBlockLineNum);
   }
 
@@ -1222,6 +1243,7 @@ public class DataNodeTableOperatorGenerator
         seriesScanOptions,
         measurementColumnNames,
         measurementSchemas,
+        commonParameter.variantColumnsIndexArray,
         maxTsBlockLineNum);
   }
 
@@ -1284,6 +1306,7 @@ public class DataNodeTableOperatorGenerator
         parameter.measurementColumnNames,
         parameter.measurementSchemas,
         parameter.allSensors,
+        parameter.variantColumnsIndexArray,
         DeviceTableScanNode.class.getSimpleName());
 
     return tableScanOperator;
@@ -1501,6 +1524,7 @@ public class DataNodeTableOperatorGenerator
         parameter.getMeasurementColumnNames(),
         parameter.getMeasurementSchemas(),
         parameter.getAllSensors(),
+        parameter.getVariantColumnsIndexArray(),
         AlignedAggregationTreeDeviceViewScanNode.class.getSimpleName());
     return treeAlignedDeviceViewAggregationScanOperator;
   }
@@ -1572,6 +1596,7 @@ public class DataNodeTableOperatorGenerator
         parameter.getMeasurementColumnNames(),
         parameter.getMeasurementSchemas(),
         parameter.getAllSensors(),
+        parameter.getVariantColumnsIndexArray(),
         NonAlignedAggregationTreeDeviceViewScanNode.class.getSimpleName());
     return aggTableScanOperator;
   }
@@ -1612,6 +1637,7 @@ public class DataNodeTableOperatorGenerator
 
     List<String> measurementColumnNames = new ArrayList<>();
     List<IMeasurementSchema> measurementSchemas = new ArrayList<>();
+    List<Symbol> measurementColumnSymbols = new ArrayList<>();
     Map<String, Integer> measurementColumnsIndexMap = new HashMap<>();
 
     List<TableAggregator> aggregators = new ArrayList<>(node.getAggregations().size());
@@ -1661,6 +1687,7 @@ public class DataNodeTableOperatorGenerator
               measurementColumnNames.add(realMeasurementName);
               measurementSchemas.add(
                   new MeasurementSchema(realMeasurementName, getTSDataType(schema.getType())));
+              measurementColumnSymbols.add(symbol);
               measurementColumnsIndexMap.put(symbol.getName(), measurementColumnCount - 1);
               outputSymbols.add(symbol);
               break;
@@ -1694,9 +1721,24 @@ public class DataNodeTableOperatorGenerator
         measurementColumnNames.add(realMeasurementName);
         measurementSchemas.add(
             new MeasurementSchema(realMeasurementName, getTSDataType(entry.getValue().getType())));
+        measurementColumnSymbols.add(entry.getKey());
         measurementColumnsIndexMap.put(entry.getKey().getName(), measurementColumnCount - 1);
       } else if (entry.getValue().getColumnCategory() == TIME) {
         timeColumnName = entry.getKey().getName();
+      }
+    }
+
+    // left null when the scan has no VARIANT column, so consumers skip the resolution
+    int[] variantColumnsIndexArray = null;
+    Map<Symbol, Integer> variantColumnsIndexMap = node.getVariantColumnsIndexMap();
+    if (!variantColumnsIndexMap.isEmpty()) {
+      variantColumnsIndexArray = new int[measurementSchemas.size()];
+      Arrays.fill(variantColumnsIndexArray, -1);
+      for (int i = 0; i < measurementColumnSymbols.size(); i++) {
+        Integer variantColumnIndex = variantColumnsIndexMap.get(measurementColumnSymbols.get(i));
+        if (variantColumnIndex != null) {
+          variantColumnsIndexArray[i] = variantColumnIndex;
+        }
       }
     }
 
@@ -1801,6 +1843,7 @@ public class DataNodeTableOperatorGenerator
         measurementColumnNames,
         allSensors,
         measurementSchemas,
+        variantColumnsIndexArray,
         aggregators,
         groupingKeySchemas,
         groupingKeyIndex,
@@ -1857,6 +1900,7 @@ public class DataNodeTableOperatorGenerator
           parameter.getMeasurementColumnNames(),
           parameter.getMeasurementSchemas(),
           parameter.getAllSensors(),
+          parameter.getVariantColumnsIndexArray(),
           AggregationTableScanNode.class.getSimpleName());
       return aggTableScanOperator;
     }
@@ -1879,6 +1923,7 @@ public class DataNodeTableOperatorGenerator
         parameter.getMeasurementColumnNames(),
         parameter.getMeasurementSchemas(),
         parameter.getAllSensors(),
+        parameter.getVariantColumnsIndexArray(),
         ExternalTsFileAggregationScanNode.class.getSimpleName());
 
     DataDriverContext dataDriverContext = (DataDriverContext) context.getDriverContext();
@@ -1977,10 +2022,12 @@ public class DataNodeTableOperatorGenerator
                 constructAlignedPath(
                     deviceEntry,
                     parameter.getMeasurementColumnNames(),
-                    AbstractTableScanOperator.resolveMeasurementSchemas(
-                        deviceEntry,
-                        parameter.getMeasurementColumnNames(),
-                        parameter.getMeasurementSchemas()),
+                    parameter.getVariantColumnsIndexArray() != null
+                        ? AbstractTableScanOperator.resolveMeasurementSchemas(
+                            deviceEntry,
+                            parameter.getMeasurementSchemas(),
+                            parameter.getVariantColumnsIndexArray())
+                        : parameter.getMeasurementSchemas(),
                     parameter.getAllSensors());
             ((DataDriverContext) context.getDriverContext()).addPath(alignedPath);
             unCachedDeviceEntries.add(deviceEntry);
@@ -2080,10 +2127,12 @@ public class DataNodeTableOperatorGenerator
                 constructAlignedPath(
                     deviceEntry,
                     parameter.getMeasurementColumnNames(),
-                    AbstractTableScanOperator.resolveMeasurementSchemas(
-                        deviceEntry,
-                        parameter.getMeasurementColumnNames(),
-                        parameter.getMeasurementSchemas()),
+                    parameter.getVariantColumnsIndexArray() != null
+                        ? AbstractTableScanOperator.resolveMeasurementSchemas(
+                            deviceEntry,
+                            parameter.getMeasurementSchemas(),
+                            parameter.getVariantColumnsIndexArray())
+                        : parameter.getMeasurementSchemas(),
                     parameter.getAllSensors());
             ((DataDriverContext) context.getDriverContext()).addPath(alignedPath);
             unCachedDeviceEntries.add(deviceEntry);

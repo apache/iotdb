@@ -24,7 +24,6 @@ import org.apache.iotdb.commons.i18n.QueryMessages;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.source.SourceNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
-import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummary;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 
@@ -66,10 +65,6 @@ public abstract class TableScanNode extends SourceNode {
 
   // push down offset for result set. The default value is 0
   protected long pushDownOffset;
-
-  // VARIANT column type summaries, accumulated by fetchSchema; empty when no VARIANT column.
-  // FE-only: consumed by logical optimizers on the coordinator and not serialized downstream.
-  protected transient List<VariantColumnSummary> variantColumnSummaries = List.of();
 
   // The id of DataRegion where the node will run
   // For query of schemaInfo, we only need the list of DataNodeLocation
@@ -206,14 +201,6 @@ public abstract class TableScanNode extends SourceNode {
 
   public void setPushDownPredicate(@Nullable Expression pushDownPredicate) {
     this.pushDownPredicate = pushDownPredicate;
-  }
-
-  public List<VariantColumnSummary> getVariantColumnSummaries() {
-    return variantColumnSummaries;
-  }
-
-  public void setVariantColumnSummaries(List<VariantColumnSummary> variantColumnSummaries) {
-    this.variantColumnSummaries = variantColumnSummaries;
   }
 
   public TRegionReplicaSet getRegionReplicaSet() {
