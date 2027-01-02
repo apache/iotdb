@@ -244,6 +244,11 @@ public class IoTDBFixedOrderRegionGroupIT {
         statement.execute("SET SYSTEM TO RUNNING ON LOCAL");
         awaitGroups(client, DataRegion, DATABASE, 2, originalOrder, nodes.get(2));
         insert(observerStatement, DATABASE + ".d0", 3);
+        if (ConsensusFactory.IOT_CONSENSUS_V2.equals(protocol)) {
+          // The observer may still route this write to the former leader after its automatic flush.
+          // Seal the new TsFile there so batch replication can pick it up.
+          secondStatement.execute("FLUSH " + DATABASE + " ON LOCAL");
+        }
         // The route can switch back before the replica serving the query has caught up.
         Awaitility.await()
             .atMost(60, TimeUnit.SECONDS)
