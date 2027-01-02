@@ -33,6 +33,7 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.PageIo;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.TabletColumnUtils;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
+import org.apache.iotdb.db.storageengine.load.TsFileStructureCorruptionUtils;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
@@ -165,6 +166,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   // Set by close(), so that a poll after the parser is closed returns false instead of reading
   // through the closed reader
   private boolean closed;
+  private RuntimeException structureCorruptionFailure;
 
   // Whether the pages that the reader holds are charged to the page block already. The pages are
   // decoded before the block is resized, so a retry can find rows whose reservation is still due
@@ -287,8 +289,8 @@ public class TsFileInsertionEventTableParserTabletIterator
     if (closed) {
       return false;
     }
-    try {
-      while (true) {
+    while (true) {
+      try {
         if (advancePage()) {
           return true;
         }
@@ -299,15 +301,32 @@ public class TsFileInsertionEventTableParserTabletIterator
         if (advanceSubset() || advanceChunkGroup()) {
           continue;
         }
+        final RuntimeException failure = structureCorruptionFailure;
         close();
+        if (failure != null) {
+          throw failure;
+        }
         return false;
+      } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+        // Memory pressure is not a failure of the parse: the pipe relieves it and retries the same
+        // iterator, so the exception has to reach it with its type intact
+        throw e;
+      } catch (final Exception e) {
+        if ((timeChunk != null || currentChunkMetadata != null)
+            && TsFileStructureCorruptionUtils.isStructureCorruption(e)) {
+          if (structureCorruptionFailure == null) {
+            structureCorruptionFailure = new PipeException(e.getMessage(), e);
+          }
+          currentChunkMetadata = null;
+          closeDirectReader();
+          releaseChunkGroup();
+          if (pendingTablet != null) {
+            return true;
+          }
+          continue;
+        }
+        throw new PipeException(e.getMessage(), e);
       }
-    } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
-      // Memory pressure is not a failure of the parse: the pipe relieves it and retries the same
-      // iterator, so the exception has to reach it with its type intact
-      throw e;
-    } catch (final Exception e) {
-      throw new PipeException(e.getMessage(), e);
     }
   }
 

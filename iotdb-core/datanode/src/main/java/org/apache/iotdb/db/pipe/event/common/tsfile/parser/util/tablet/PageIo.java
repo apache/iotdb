@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+import org.apache.iotdb.db.storageengine.load.TsFilePageCorruptionException;
 
 import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.encrypt.IDecryptor;
@@ -148,8 +149,12 @@ public final class PageIo {
       final EncryptParameter encryptParam,
       final int pageIndex)
       throws IOException {
-    return ChunkReader.deserializePageData(
-        pageHeader, buffer, chunkHeader, decryptor, encryptParam, pageIndex);
+    try {
+      return ChunkReader.deserializePageData(
+          pageHeader, buffer, chunkHeader, decryptor, encryptParam, pageIndex);
+    } catch (final IOException | RuntimeException e) {
+      throw new TsFilePageCorruptionException(e);
+    }
   }
 
   static void skipBody(final PageHeader pageHeader, final ByteBuffer buffer) throws IOException {

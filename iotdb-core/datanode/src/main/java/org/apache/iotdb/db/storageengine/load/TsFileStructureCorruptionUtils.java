@@ -51,6 +51,7 @@ public final class TsFileStructureCorruptionUtils {
     while (current != null) {
       if (current instanceof BufferUnderflowException
           || current instanceof EOFException
+          || current instanceof TsFilePageCorruptionException
           || current instanceof TsFileSequenceReaderTimeseriesMetadataIteratorException) {
         return true;
       }

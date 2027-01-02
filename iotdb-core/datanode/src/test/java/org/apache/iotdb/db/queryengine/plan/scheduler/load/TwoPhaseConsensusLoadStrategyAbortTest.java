@@ -97,8 +97,7 @@ public class TwoPhaseConsensusLoadStrategyAbortTest {
   }
 
   @Test
-  public void testSuccessfulPreCommitAbortAllowsTabletFallbackAfterTransportRetry()
-      throws Exception {
+  public void testSuccessfulPreCommitRetryClearsTransportUncertainty() throws Exception {
     final List<String> submitted = new ArrayList<>();
     final boolean[] lastSubmissionWasRpcTransportFailure = {false};
     final int[] pieceSubmissionAttempts = {0};
@@ -133,7 +132,7 @@ public class TwoPhaseConsensusLoadStrategyAbortTest {
             pieceCounts());
 
     assertEquals(TSStatusCode.SUCCESS_STATUS, submitPiece(strategy, REGION_1));
-    assertTrue(strategy.shouldSkipTabletFallback());
+    assertFalse(strategy.shouldSkipTabletFallback());
     assertFalse(prepareAndCommit(strategy));
 
     assertEquals(Arrays.asList("PIECE@1", "PIECE@1", "PREPARE@1", "ABORT@1"), submitted);
@@ -443,12 +442,12 @@ public class TwoPhaseConsensusLoadStrategyAbortTest {
   }
 
   /**
-   * A COMMIT whose answer is a permanent rejection is resolved as well: the task of that region is
-   * ended one way or the other, so a region that never applied the COMMIT does not keep staged data
-   * that nothing else refers to.
+   * An acknowledged ABORT after a rejected COMMIT ends the task, but does not tell whether the
+   * region already imported it. Since the other region committed, tablet fallback would risk
+   * inserting the committed rows twice.
    */
   @Test
-  public void testCommitRejectionIsResolvedWithTheTerminalAbort() throws Exception {
+  public void testPartialCommitSkipsTabletFallbackAfterCommitRejectionAndAbort() throws Exception {
     final List<String> submitted = new ArrayList<>();
     final TwoPhaseConsensusLoadStrategy strategy =
         strategy(
@@ -458,9 +457,87 @@ public class TwoPhaseConsensusLoadStrategyAbortTest {
             pieceCounts());
 
     assertFalse(prepareAndCommit(strategy));
+    assertFalse(strategy.hasRpcTransportFailure());
     assertTrue(strategy.shouldSkipTabletFallback());
     assertEquals(
         Arrays.asList("PREPARE@1", "PREPARE@2", "COMMIT@1", "COMMIT@2", "ABORT@2"), submitted);
+  }
+
+  @Test
+  public void testCommitTransportFailureResolvedByAbortStillSkipsTabletFallback() throws Exception {
+    final List<String> submitted = new ArrayList<>();
+    final boolean[] lastSubmissionWasRpcTransportFailure = {false};
+    final LoadConsensusSubmitter submitter = mock(LoadConsensusSubmitter.class);
+    when(submitter.submit(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              final TRegionReplicaSet replicaSet = invocation.getArgument(0);
+              final LoadTsFileConsensusNode node = invocation.getArgument(1);
+              submitted.add(node.getOp().name() + "@" + replicaSet.getRegionId().getId());
+              if (node.getOp() == LoadTsFileConsensusOp.COMMIT
+                  && replicaSet.getRegionId().equals(REGION_1)) {
+                lastSubmissionWasRpcTransportFailure[0] = true;
+                return RpcUtils.getStatus(TSStatusCode.DISPATCH_ERROR);
+              }
+              lastSubmissionWasRpcTransportFailure[0] = false;
+              return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+            });
+    when(submitter.isLastSubmissionRpcTransportFailure())
+        .thenAnswer(invocation -> lastSubmissionWasRpcTransportFailure[0]);
+    when(submitter.resolveRoute(any(), any(Integer.class)))
+        .thenAnswer(invocation -> currentRoute(invocation.getArgument(0)));
+    final TwoPhaseConsensusLoadStrategy strategy =
+        strategy(submitter, twoRegionsInOrder(), loadIds(), pieceCounts());
+
+    assertFalse(prepareAndCommit(strategy));
+    assertTrue(strategy.shouldSkipTabletFallback());
+    assertEquals(
+        Arrays.asList(
+            "PREPARE@1", "PREPARE@2", "COMMIT@1", "COMMIT@1", "COMMIT@1", "ABORT@1", "COMMIT@2"),
+        submitted);
+  }
+
+  @Test
+  public void testUnresolvedCommitTransportFailureSkipsTabletFallback() throws Exception {
+    final List<String> submitted = new ArrayList<>();
+    final boolean[] lastSubmissionWasRpcTransportFailure = {false};
+    final LoadConsensusSubmitter submitter = mock(LoadConsensusSubmitter.class);
+    when(submitter.submit(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              final TRegionReplicaSet replicaSet = invocation.getArgument(0);
+              final LoadTsFileConsensusNode node = invocation.getArgument(1);
+              submitted.add(node.getOp().name() + "@" + replicaSet.getRegionId().getId());
+              if (replicaSet.getRegionId().equals(REGION_1)
+                  && (node.getOp() == LoadTsFileConsensusOp.COMMIT
+                      || node.getOp() == LoadTsFileConsensusOp.ABORT)) {
+                lastSubmissionWasRpcTransportFailure[0] = true;
+                return RpcUtils.getStatus(TSStatusCode.DISPATCH_ERROR);
+              }
+              lastSubmissionWasRpcTransportFailure[0] = false;
+              return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+            });
+    when(submitter.isLastSubmissionRpcTransportFailure())
+        .thenAnswer(invocation -> lastSubmissionWasRpcTransportFailure[0]);
+    when(submitter.resolveRoute(any(), any(Integer.class)))
+        .thenAnswer(invocation -> currentRoute(invocation.getArgument(0)));
+    final TwoPhaseConsensusLoadStrategy strategy =
+        strategy(submitter, twoRegionsInOrder(), loadIds(), pieceCounts());
+
+    assertFalse(prepareAndCommit(strategy));
+    assertTrue(strategy.shouldSkipTabletFallback());
+    assertEquals(
+        Arrays.asList(
+            "PREPARE@1",
+            "PREPARE@2",
+            "COMMIT@1",
+            "COMMIT@1",
+            "COMMIT@1",
+            "ABORT@1",
+            "ABORT@1",
+            "ABORT@1",
+            "COMMIT@2"),
+        submitted);
   }
 
   /**
@@ -494,7 +571,8 @@ public class TwoPhaseConsensusLoadStrategyAbortTest {
   /**
    * A COMMIT that failed transiently is repeated: the decision was taken, so a region that did not
    * answer yet must still receive it instead of keeping staged data nobody commits. Only once the
-   * attempts are used up is the outcome resolved with the terminal ABORT of the task.
+   * attempts are used up, a terminal ABORT cleans the staged task. That acknowledgement still does
+   * not establish whether the failed COMMIT imported its data, so tablet fallback stays disabled.
    */
   @Test
   public void testCommitIsRetriedOnTransientFailure() throws Exception {
@@ -511,6 +589,7 @@ public class TwoPhaseConsensusLoadStrategyAbortTest {
         Arrays.asList(
             "PREPARE@1", "PREPARE@2", "COMMIT@1", "COMMIT@1", "COMMIT@1", "ABORT@1", "COMMIT@2"),
         submitted);
+    assertTrue(strategy.shouldSkipTabletFallback());
   }
 
   /**
@@ -542,6 +621,6 @@ public class TwoPhaseConsensusLoadStrategyAbortTest {
         Arrays.asList(
             "PREPARE@1", "ABORT@1", "ABORT@1", "ABORT@1", "ABORT@2", "ABORT@2", "ABORT@2"),
         submitted);
-    assertTrue(strategy.shouldSkipTabletFallback());
+    assertFalse(strategy.shouldSkipTabletFallback());
   }
 }

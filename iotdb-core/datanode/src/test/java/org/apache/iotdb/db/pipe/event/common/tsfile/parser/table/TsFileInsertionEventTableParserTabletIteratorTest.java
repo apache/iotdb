@@ -33,6 +33,8 @@ import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
+import org.apache.tsfile.file.metadata.IChunkMetadata;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.TableSchema;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
@@ -47,6 +49,7 @@ import org.junit.Test;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -159,6 +162,62 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
       }
       Assert.assertEquals(64, rows);
     }
+  }
+
+  @Test(timeout = 30_000)
+  public void testCorruptedTableChunkSkipsItsGroupAndReadsLaterGroups() throws Exception {
+    final File file =
+        new File(Files.createTempDirectory("table-corruption-recovery").toFile(), "recover.tsfile");
+    writeTableModelTsFileInChunkGroups(file);
+
+    final long corruptedChunkOffset;
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath())) {
+      final IDeviceID device = reader.getAllDevicesIteratorWithIsAligned().next().getLeft();
+      final List<IChunkMetadata> chunks = reader.getIChunkMetadataList(device, "s0");
+      Assert.assertEquals(1, chunks.size());
+      corruptedChunkOffset = chunks.get(0).getOffsetOfChunkHeader();
+    }
+    try (final RandomAccessFile randomAccessFile = new RandomAccessFile(file, "rw")) {
+      randomAccessFile.seek(corruptedChunkOffset + 64);
+      randomAccessFile.write(new byte[] {1, 2, 3, 4, 5, 6, 7, 8});
+    }
+
+    final int[] recoveredRows = {0};
+    final long[] recoveredTimeRange = {Long.MAX_VALUE, Long.MIN_VALUE};
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath());
+        final TsFileInsertionEventTableParserTabletIterator iterator =
+            new TsFileInsertionEventTableParserTabletIterator(
+                reader,
+                entry -> true,
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                PatternTreeMapFactory.getModsPatternTreeMap(),
+                Long.MIN_VALUE,
+                Long.MAX_VALUE)) {
+      final int[] rows = {0};
+      final RuntimeException failure =
+          Assert.assertThrows(
+              RuntimeException.class,
+              () -> {
+                while (iterator.hasNext()) {
+                  final Tablet tablet = iterator.next();
+                  rows[0] += tablet.getRowSize();
+                  for (int row = 0; row < tablet.getRowSize(); ++row) {
+                    final long timestamp = tablet.getTimestamps()[row];
+                    recoveredTimeRange[0] = Math.min(recoveredTimeRange[0], timestamp);
+                    recoveredTimeRange[1] = Math.max(recoveredTimeRange[1], timestamp);
+                  }
+                }
+              });
+      Assert.assertNotNull(failure);
+      recoveredRows[0] = rows[0];
+    }
+    Assert.assertEquals(128, recoveredRows[0]);
+    Assert.assertEquals(128, recoveredTimeRange[0]);
+    Assert.assertEquals(255, recoveredTimeRange[1]);
   }
 
   @Test
@@ -558,6 +617,34 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
   private static void writeTableModelTsFile(
       final File file, final int fieldCount, final int rowCount) throws Exception {
     writeTableModelTsFile(file, fieldCount, rowCount, 0);
+  }
+
+  private static void writeTableModelTsFileInChunkGroups(final File file) throws Exception {
+    final List<IMeasurementSchema> schemas =
+        Arrays.asList(
+            new MeasurementSchema("tag0", TSDataType.STRING),
+            new MeasurementSchema("s0", TSDataType.INT64, TSEncoding.PLAIN));
+    try (final TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerTableSchema(
+          new TableSchema(
+              TABLE_NAME, schemas, Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD)));
+      for (int group = 0; group < 2; ++group) {
+        final Tablet tablet =
+            new Tablet(
+                TABLE_NAME,
+                Arrays.asList("tag0", "s0"),
+                Arrays.asList(TSDataType.STRING, TSDataType.INT64),
+                Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD),
+                128);
+        for (int row = 0; row < 128; ++row) {
+          tablet.addTimestamp(row, group * 128L + row);
+          tablet.addValue(row, 0, "d" + group);
+          tablet.addValue(row, 1, group * 128L + row);
+        }
+        writer.writeTable(tablet);
+        writer.flush();
+      }
+    }
   }
 
   private static void writeTableModelTsFile(
