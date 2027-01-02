@@ -19,32 +19,18 @@
 
 #include "Common.h"
 
-#include <algorithm>
-#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include <fstream>
 #include <iomanip>
-#include <iterator>
 #include <sstream>
 #include <typeinfo>
-#include <vector>
-
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#endif
 
 LogLevelType LOG_LEVEL = LEVEL_WARN;
 
 namespace {
 
-struct ZoneTime {
-  std::tm localTime{};
-  int32_t offsetSeconds = 0;
-};
-
+// Parses fixed UTC offsets (+HH:MM, +HHMM). Named time zones are rejected by the caller.
 bool parseFixedOffset(const std::string& zoneId, int32_t& offsetSeconds) {
   if (zoneId.size() != 5 && zoneId.size() != 6) {
     return false;
@@ -53,16 +39,16 @@ bool parseFixedOffset(const std::string& zoneId, int32_t& offsetSeconds) {
     return false;
   }
   const size_t minuteStart = zoneId.size() == 6 ? 4 : 3;
-  const std::string hourText = zoneId.substr(1, 2);
-  const std::string minuteText = zoneId.substr(minuteStart, 2);
-  if (!std::all_of(hourText.begin(), hourText.end(),
-                   [](unsigned char c) { return std::isdigit(c); }) ||
-      !std::all_of(minuteText.begin(), minuteText.end(),
-                   [](unsigned char c) { return std::isdigit(c); })) {
-    return false;
+  for (size_t i = 1; i < zoneId.size(); ++i) {
+    if (i == 3 && zoneId.size() == 6) {
+      continue;
+    }
+    if (zoneId[i] < '0' || zoneId[i] > '9') {
+      return false;
+    }
   }
-  const int hours = std::stoi(hourText);
-  const int minutes = std::stoi(minuteText);
+  const int hours = (zoneId[1] - '0') * 10 + (zoneId[2] - '0');
+  const int minutes = (zoneId[minuteStart] - '0') * 10 + (zoneId[minuteStart + 1] - '0');
   if (hours > 23 || minutes > 59) {
     return false;
   }
@@ -71,215 +57,9 @@ bool parseFixedOffset(const std::string& zoneId, int32_t& offsetSeconds) {
   return true;
 }
 
-uint32_t readBigEndianUint32(const std::vector<unsigned char>& bytes, size_t offset) {
-  return (static_cast<uint32_t>(bytes.at(offset)) << 24) |
-         (static_cast<uint32_t>(bytes.at(offset + 1)) << 16) |
-         (static_cast<uint32_t>(bytes.at(offset + 2)) << 8) |
-         static_cast<uint32_t>(bytes.at(offset + 3));
-}
-
-uint64_t readBigEndianUint64(const std::vector<unsigned char>& bytes, size_t offset) {
-  uint64_t value = 0;
-  for (size_t i = 0; i < 8; ++i) {
-    value = (value << 8) | bytes.at(offset + i);
-  }
-  return value;
-}
-
-int64_t readSignedBigEndian(const std::vector<unsigned char>& bytes, size_t offset, size_t size) {
-  uint64_t value = 0;
-  for (size_t i = 0; i < size; ++i) {
-    value = (value << 8) | bytes.at(offset + i);
-  }
-  if (size < 8 && (value & (uint64_t{1} << (size * 8 - 1)))) {
-    value |= (~uint64_t{0}) << (size * 8);
-  }
-  return static_cast<int64_t>(value);
-}
-
-struct TzifCounts {
-  uint32_t gmtCount;
-  uint32_t standardCount;
-  uint32_t leapCount;
-  uint32_t transitionCount;
-  uint32_t typeCount;
-  uint32_t abbreviationCount;
-};
-
-TzifCounts readTzifCounts(const std::vector<unsigned char>& bytes, size_t headerOffset) {
-  if (headerOffset + 44 > bytes.size() || bytes[headerOffset] != 'T' ||
-      bytes[headerOffset + 1] != 'Z' || bytes[headerOffset + 2] != 'i' ||
-      bytes[headerOffset + 3] != 'f') {
-    throw IoTDBException("Invalid time zone database file");
-  }
-  return {
-      readBigEndianUint32(bytes, headerOffset + 20), readBigEndianUint32(bytes, headerOffset + 24),
-      readBigEndianUint32(bytes, headerOffset + 28), readBigEndianUint32(bytes, headerOffset + 32),
-      readBigEndianUint32(bytes, headerOffset + 36), readBigEndianUint32(bytes, headerOffset + 40)};
-}
-
-size_t getTzifBlockSize(const TzifCounts& counts, size_t transitionTimeSize) {
-  return static_cast<size_t>(counts.transitionCount) * (transitionTimeSize + 1) +
-         static_cast<size_t>(counts.typeCount) * 6 + counts.abbreviationCount +
-         static_cast<size_t>(counts.leapCount) * (transitionTimeSize + 4) + counts.standardCount +
-         counts.gmtCount;
-}
-
-int32_t getTzifOffset(const std::vector<unsigned char>& bytes, int64_t timestamp) {
-  size_t headerOffset = 0;
-  size_t transitionTimeSize = 4;
-  TzifCounts counts = readTzifCounts(bytes, headerOffset);
-  const unsigned char version = bytes[4];
-  if (version == '2' || version == '3' || version == '4') {
-    headerOffset += 44 + getTzifBlockSize(counts, 4);
-    counts = readTzifCounts(bytes, headerOffset);
-    transitionTimeSize = 8;
-  }
-
-  const size_t dataOffset = headerOffset + 44;
-  const size_t transitionsOffset = dataOffset;
-  const size_t indexesOffset =
-      transitionsOffset + static_cast<size_t>(counts.transitionCount) * transitionTimeSize;
-  const size_t typesOffset = indexesOffset + counts.transitionCount;
-  if (counts.typeCount == 0 ||
-      typesOffset + static_cast<size_t>(counts.typeCount) * 6 > bytes.size()) {
-    throw IoTDBException("Invalid time zone database transition table");
-  }
-
-  uint8_t typeIndex = 0;
-  bool foundTransition = false;
-  for (uint32_t i = 0; i < counts.transitionCount; ++i) {
-    const int64_t transition =
-        transitionTimeSize == 8
-            ? static_cast<int64_t>(readBigEndianUint64(bytes, transitionsOffset + i * 8))
-            : readSignedBigEndian(bytes, transitionsOffset + i * 4, 4);
-    if (transition > timestamp) {
-      break;
-    }
-    typeIndex = bytes.at(indexesOffset + i);
-    foundTransition = true;
-  }
-
-  if (!foundTransition) {
-    for (uint32_t i = 0; i < counts.typeCount; ++i) {
-      if (bytes.at(typesOffset + i * 6 + 4) == 0) {
-        typeIndex = static_cast<uint8_t>(i);
-        break;
-      }
-    }
-  }
-  if (typeIndex >= counts.typeCount) {
-    throw IoTDBException("Invalid time zone database type index");
-  }
-  return static_cast<int32_t>(readSignedBigEndian(bytes, typesOffset + typeIndex * 6, 4));
-}
-
-int32_t getNamedZoneOffset(const std::string& zoneId, int64_t timestamp) {
-#ifdef _WIN32
-  static const std::map<std::string, std::wstring> windowsZoneIds = {
-      {"UTC", L"UTC"},
-      {"Etc/UTC", L"UTC"},
-      {"GMT", L"UTC"},
-      {"Asia/Shanghai", L"China Standard Time"},
-      {"Asia/Tokyo", L"Tokyo Standard Time"},
-      {"America/New_York", L"Eastern Standard Time"},
-      {"America/Chicago", L"Central Standard Time"},
-      {"America/Denver", L"Mountain Standard Time"},
-      {"America/Los_Angeles", L"Pacific Standard Time"},
-      {"Europe/London", L"GMT Standard Time"},
-      {"Europe/Paris", L"Romance Standard Time"},
-      {"Europe/Berlin", L"W. Europe Standard Time"},
-      {"Australia/Sydney", L"AUS Eastern Standard Time"}};
-  const auto windowsZoneId = windowsZoneIds.find(zoneId);
-  if (windowsZoneId == windowsZoneIds.end()) {
-    throw IoTDBException("Unsupported named time zone on Windows: " + zoneId);
-  }
-
-  DYNAMIC_TIME_ZONE_INFORMATION dynamicZone{};
-  bool foundZone = false;
-  for (DWORD index = 0; EnumDynamicTimeZoneInformation(index, &dynamicZone) == ERROR_SUCCESS;
-       ++index) {
-    if (windowsZoneId->second == dynamicZone.TimeZoneKeyName) {
-      foundZone = true;
-      break;
-    }
-  }
-  if (!foundZone) {
-    throw IoTDBException("Unable to find Windows time zone for: " + zoneId);
-  }
-
-  const std::time_t utcTimestamp = static_cast<std::time_t>(timestamp);
-  std::tm utcTime{};
-  if (gmtime_s(&utcTime, &utcTimestamp) != 0) {
-    throw IoTDBException("Timestamp is outside the supported time range");
-  }
-  SYSTEMTIME utcSystemTime{};
-  utcSystemTime.wYear = static_cast<WORD>(utcTime.tm_year + 1900);
-  utcSystemTime.wMonth = static_cast<WORD>(utcTime.tm_mon + 1);
-  utcSystemTime.wDay = static_cast<WORD>(utcTime.tm_mday);
-  utcSystemTime.wDayOfWeek = static_cast<WORD>(utcTime.tm_wday);
-  utcSystemTime.wHour = static_cast<WORD>(utcTime.tm_hour);
-  utcSystemTime.wMinute = static_cast<WORD>(utcTime.tm_min);
-  utcSystemTime.wSecond = static_cast<WORD>(utcTime.tm_sec);
-
-  SYSTEMTIME localSystemTime{};
-  if (!SystemTimeToTzSpecificLocalTimeEx(&dynamicZone, &utcSystemTime, &localSystemTime)) {
-    throw IoTDBException("Unable to convert timestamp to Windows time zone: " + zoneId);
-  }
-  std::tm localTime{};
-  localTime.tm_year = static_cast<int>(localSystemTime.wYear) - 1900;
-  localTime.tm_mon = static_cast<int>(localSystemTime.wMonth) - 1;
-  localTime.tm_mday = static_cast<int>(localSystemTime.wDay);
-  localTime.tm_hour = static_cast<int>(localSystemTime.wHour);
-  localTime.tm_min = static_cast<int>(localSystemTime.wMinute);
-  localTime.tm_sec = static_cast<int>(localSystemTime.wSecond);
-  const std::time_t localAsUtc = _mkgmtime(&localTime);
-  return static_cast<int32_t>(std::difftime(localAsUtc, utcTimestamp));
-#else
-  if (zoneId.empty() || zoneId.find("..") != std::string::npos || zoneId.front() == '/' ||
-      zoneId.find('\\') != std::string::npos) {
-    throw IoTDBException("Invalid named time zone: " + zoneId);
-  }
-  std::vector<unsigned char> bytes;
-  for (const std::string& root : {"/usr/share/zoneinfo/", "/var/db/timezone/zoneinfo/"}) {
-    std::ifstream file(root + zoneId, std::ios::binary);
-    if (!file) {
-      continue;
-    }
-    bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-    break;
-  }
-  if (bytes.empty()) {
-    throw IoTDBException("Unable to load named time zone: " + zoneId);
-  }
-  return getTzifOffset(bytes, timestamp);
-#endif
-}
-
-ZoneTime convertToZoneTime(int64_t timestamp, const std::string& zoneId) {
-  int32_t offsetSeconds = 0;
-  if (!parseFixedOffset(zoneId, offsetSeconds)) {
-    offsetSeconds = getNamedZoneOffset(zoneId, timestamp);
-  }
-  const std::time_t localTimestamp = static_cast<std::time_t>(timestamp + offsetSeconds);
-  ZoneTime result;
-#ifdef _WIN32
-  if (gmtime_s(&result.localTime, &localTimestamp) != 0) {
-    throw IoTDBException("Timestamp is outside the supported time range");
-  }
-#else
-  if (gmtime_r(&localTimestamp, &result.localTime) == nullptr) {
-    throw IoTDBException("Timestamp is outside the supported time range");
-  }
-#endif
-  result.offsetSeconds = offsetSeconds;
-  return result;
-}
-
-std::string formatUtcOffset(int32_t offsetSeconds) {
+std::string formatUtcOffset(int64_t offsetSeconds) {
   const char sign = offsetSeconds < 0 ? '-' : '+';
-  const int64_t absoluteOffset =
-      offsetSeconds < 0 ? -static_cast<int64_t>(offsetSeconds) : offsetSeconds;
+  const int64_t absoluteOffset = offsetSeconds < 0 ? -offsetSeconds : offsetSeconds;
   std::ostringstream offset;
   offset << sign << std::setw(2) << std::setfill('0') << absoluteOffset / 3600 << ":"
          << std::setw(2) << std::setfill('0') << (absoluteOffset % 3600) / 60;
@@ -333,21 +113,35 @@ std::string formatDatetime(const std::string& format, const std::string& precisi
     fraction += factor;
   }
 
-  const ZoneTime zoneTime = convertToZoneTime(seconds, zoneId.empty() ? "UTC" : zoneId);
+  int32_t offsetSeconds = 0;
+  if (!parseFixedOffset(zoneId, offsetSeconds)) {
+    throw IoTDBException("Unsupported time zone '" + zoneId +
+                         "'. Only fixed UTC offsets like '+08:00' or '+0800' are supported.");
+  }
+  const std::time_t localSeconds = static_cast<std::time_t>(seconds + offsetSeconds);
+  std::tm tmValue{};
+#ifdef _WIN32
+  if (gmtime_s(&tmValue, &localSeconds) != 0) {
+#else
+  if (gmtime_r(&localSeconds, &tmValue) == nullptr) {
+#endif
+    throw IoTDBException("Timestamp is outside the supported time range");
+  }
+
   char buffer[128] = {};
   std::string result;
   if (format == "default" || format == "iso8601") {
-    std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%S", &zoneTime.localTime);
+    std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%S", &tmValue);
     std::ostringstream formatted;
     formatted << buffer << "."
               << std::setw(precision == "us"   ? 6
                            : precision == "ns" ? 9
                                                : 3)
               << std::setfill('0') << fraction;
-    formatted << formatUtcOffset(zoneTime.offsetSeconds);
+    formatted << formatUtcOffset(offsetSeconds);
     result = formatted.str();
   } else {
-    std::strftime(buffer, sizeof(buffer), format.c_str(), &zoneTime.localTime);
+    std::strftime(buffer, sizeof(buffer), format.c_str(), &tmValue);
     result = buffer;
   }
 

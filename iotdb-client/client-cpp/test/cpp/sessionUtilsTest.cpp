@@ -203,12 +203,12 @@ std::unique_ptr<SessionDataSet> variantResult(bool rle) {
   std::vector<int32_t> mapping{0};
   return createSessionDataSet("select v from t", {"v"}, {"VARIANT"}, {{"v", 0}}, 1, 1,
                               std::make_shared<LocalQueryClient>(), 1, {block.str}, true, 0, false,
-                              3, "UTC", 1000, mapping);
+                              3, "+0000", 1000, mapping);
 }
 
 std::unique_ptr<SessionDataSet> variantSingleValue(TSDataType::TSDataType type,
                                                    const std::string& value,
-                                                   const std::string& zoneId = "Asia/Shanghai") {
+                                                   const std::string& zoneId = "+0800") {
   MyStringBuffer block;
   block.putInt(1);
   block.putChar(TSDataType::VARIANT);
@@ -252,7 +252,7 @@ std::unique_ptr<SessionDataSet> declaredBinaryValue(const std::string& declaredT
   std::vector<int32_t> mapping{0};
   return createSessionDataSet("select v from t", {"v"}, {declaredType}, {{"v", 0}}, 1, 1,
                               std::make_shared<LocalQueryClient>(), 1, {block.str}, true, 0, false,
-                              1, "UTC", 1000, mapping);
+                              1, "+0000", 1000, mapping);
 }
 } // namespace
 
@@ -375,8 +375,8 @@ TEST_CASE("Variant RPC getters track NULL and reject OBJECT binary reads", "[uti
   std::vector<int32_t> mapping{0, 1};
   IoTDBRpcDataSet data("select n, v from t", {"n", "v"}, {"VARIANT", "VARIANT"},
                        {{"n", 0}, {"v", 1}}, true, false, 1, 1,
-                       std::make_shared<LocalQueryClient>(), 1, {block.str}, 1, 0, "UTC", "default",
-                       1000, mapping);
+                       std::make_shared<LocalQueryClient>(), 1, {block.str}, 1, 0, "+0000",
+                       "default", 1000, mapping);
   REQUIRE(data.next());
   REQUIRE(data.getVariant("n").isNull());
   REQUIRE(data.isLastReadWasNull());
@@ -390,15 +390,21 @@ TEST_CASE("Variant RPC getters track NULL and reject OBJECT binary reads", "[uti
   REQUIRE_THROWS_AS(data.getBinaryByIndex(2), IoTDBException);
 }
 
-TEST_CASE("Timestamp formatter applies default format and precision", "[utils]") {
-  REQUIRE(formatDatetime("default", "ms", 1700000000123LL, "Asia/Shanghai") ==
-          "2023-11-15T06:13:20.123+08:00");
-  REQUIRE(formatDatetime("long", "ms", 1700000000123LL, "Asia/Shanghai") == "1700000000123");
-  REQUIRE(formatDatetime("default", "us", 1700000000123456LL, "Asia/Shanghai") ==
-          "2023-11-15T06:13:20.123456+08:00");
+TEST_CASE("Named time zones are rejected with the offset-only hint", "[utils]") {
+  try {
+    formatDatetime("default", "ms", 1700000000123LL, "Asia/Shanghai");
+    FAIL("expected named time zone to be rejected");
+  } catch (const IoTDBException& exception) {
+    REQUIRE(std::string(exception.what()).find("Only fixed UTC offsets") != std::string::npos);
+  }
+
+  auto data = variantSingleValue(TSDataType::TIMESTAMP, "1700000000123", "Asia/Shanghai");
+  auto iterator = data->getIterator();
+  REQUIRE(iterator.next());
+  REQUIRE_THROWS_AS(iterator.getString("v"), IoTDBException);
 }
 
-TEST_CASE("Timestamp formatter parses fixed UTC offsets in both forms", "[utils]") {
+TEST_CASE("Timestamp formatter applies offset, format and precision", "[utils]") {
   constexpr int64_t timestamp = 1700000000123LL;
   const std::string plusColon = "2023-11-15T06:13:20.123+08:00";
   const std::string minusColon = "2023-11-14T17:13:20.123-05:00";
@@ -406,6 +412,9 @@ TEST_CASE("Timestamp formatter parses fixed UTC offsets in both forms", "[utils]
   REQUIRE(formatDatetime("default", "ms", timestamp, "+0800") == plusColon);
   REQUIRE(formatDatetime("default", "ms", timestamp, "-05:00") == minusColon);
   REQUIRE(formatDatetime("default", "ms", timestamp, "-0500") == minusColon);
+  REQUIRE(formatDatetime("default", "us", 1700000000123456LL, "+0800") ==
+          "2023-11-15T06:13:20.123456+08:00");
+  REQUIRE(formatDatetime("long", "ms", timestamp, "+0800") == "1700000000123");
 
   auto plusData = variantSingleValue(TSDataType::TIMESTAMP, "1700000000123", "+0800");
   auto plusIterator = plusData->getIterator();
@@ -436,7 +445,7 @@ TEST_CASE("Timestamp formatting does not alter the process time zone", "[utils]"
   std::atomic<bool> sawUnexpectedZone{false};
   std::thread formatter([&keepChecking]() {
     for (int i = 0; i < 5000; ++i) {
-      formatDatetime("default", "ms", 1700000000000LL, "Asia/Shanghai");
+      formatDatetime("default", "ms", 1700000000000LL, "+0800");
     }
     keepChecking.store(false);
   });
