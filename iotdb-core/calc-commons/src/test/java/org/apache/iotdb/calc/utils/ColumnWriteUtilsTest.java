@@ -71,9 +71,7 @@ public class ColumnWriteUtilsTest {
   @Test(expected = ClassCastException.class)
   public void testRejectNonVariantColumnForVariantBuilder() {
     ColumnWriteUtils.writeValue(
-        new VariantColumnBuilder(null, 1),
-        new IntColumn(1, Optional.empty(), new int[] {7}),
-        0);
+        new VariantColumnBuilder(null, 1), new IntColumn(1, Optional.empty(), new int[] {7}), 0);
   }
 
   @Test

@@ -145,7 +145,11 @@ public class Partition {
     int segmentIndex = partitionIndex.getSegmentIndex();
     int offset = partitionIndex.getOffsetInSegment();
     Column column = segments.get(segmentIndex)[channel];
-    ColumnWriteUtils.writeValue(builder, column, offset);
+    if (column.isNull(offset)) {
+      builder.appendNull();
+    } else {
+      ColumnWriteUtils.writeValue(builder, column, offset);
+    }
   }
 
   public static class PartitionIndex {
