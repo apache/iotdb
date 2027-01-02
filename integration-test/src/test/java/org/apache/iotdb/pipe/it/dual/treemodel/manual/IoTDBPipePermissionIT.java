@@ -591,6 +591,19 @@ public class IoTDBPipePermissionIT extends AbstractPipeTreeModelManualSharedClus
         "count(root.vehicle.car.pressure),",
         Collections.singleton("1,"));
 
+    // The shared-cluster teardown drops databases after this test. Wait for the other schema events
+    // from this pipe too, so cleanup cannot race with their receiver-side SchemaRegion creation.
+    TestUtils.assertDataEventuallyOnEnv(
+        receiverEnv,
+        "count timeSeries root.db.**",
+        "count(timeseries),",
+        Collections.singleton("1,"));
+    TestUtils.assertDataEventuallyOnEnv(
+        receiverEnv,
+        "count timeSeries root.vehicle.**",
+        "count(timeseries),",
+        Collections.singleton("4,"));
+
     // test showing pipe
     // Create another pipe, user is root
     try (final Connection connection = senderEnv.getConnection();
