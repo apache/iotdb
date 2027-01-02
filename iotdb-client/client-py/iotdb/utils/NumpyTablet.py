@@ -63,10 +63,11 @@ class NumpyTablet(object):
         :param bitmaps: BitMap list, one bitmap records the position of none value in a column
         :param column_types: ColumnType List, marking the type of each column, can be none for tree-view interfaces.
         """
-        if len(values) > 0 and len(values[0]) != len(timestamps):
-            raise RuntimeError(
-                "Input error! len(timestamps) does not equal to len(values[0])!"
-            )
+        for i, column in enumerate(values):
+            if len(column) != len(timestamps):
+                raise RuntimeError(
+                    f"Input error! len(timestamps) does not equal to len(values[{i}])!"
+                )
         if len(values) != len(data_types):
             raise RuntimeError(
                 "Input error! len(values) does not equal to len(data_types)!"

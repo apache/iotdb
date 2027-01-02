@@ -62,6 +62,19 @@ def test_numpy_tablet_serialization():
     assert tablet_.get_binary_values() == np_tablet_.get_binary_values()
 
 
+@pytest.mark.parametrize("timestamps", [[1, 2], [2, 1]])
+@pytest.mark.parametrize("second_column", [[10], [10, 20, 30]])
+def test_numpy_tablet_rejects_mismatched_column_lengths(timestamps, second_column):
+    with pytest.raises(RuntimeError, match=r"len\(values\[1\]\)"):
+        NumpyTablet(
+            "root.sg.d",
+            ["s1", "s2"],
+            [TSDataType.INT32, TSDataType.INT32],
+            [np.array([1, 2]), np.array(second_column)],
+            np.array(timestamps),
+        )
+
+
 def test_numpy_tablet_preserves_blob_bytes():
     blobs = [b"A\x00\x00", b"\x00\x00", b"", b"A\x00B", b"A"]
     timestamps = list(range(len(blobs)))
