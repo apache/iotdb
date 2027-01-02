@@ -55,6 +55,7 @@ public class IoTDBRpcDataSet {
 
   private final String sql;
   private boolean isClosed = false;
+  private boolean failed;
   private boolean explicitlyClosed = false;
   private IClientRPCService.Iface client;
   private final List<String> columnNameList; // no deduplication
@@ -277,8 +278,10 @@ public class IoTDBRpcDataSet {
         TSStatus closeResp = client.closeOperation(closeReq);
         RpcUtils.verifySuccess(closeResp);
       } catch (StatementExecutionException e) {
+        failed = true;
         throw new StatementExecutionException(RpcMessages.CLOSE_OPERATION_SERVER_ERROR, e);
       } catch (TException e) {
+        failed = true;
         throw new TException(RpcMessages.CLOSE_OPERATION_CONNECTION_ERROR, e);
       }
     }
@@ -370,6 +373,7 @@ public class IoTDBRpcDataSet {
       }
       return resp.hasResultSet;
     } catch (TException e) {
+      failed = true;
       throw new IoTDBConnectionException(
           RpcMessages.EXCEPTION_CANNOT_FETCH_RESULT_SERVER_BECAUSE_NETWORK_CONNECTION_ARG_24BE1326,
           e);
@@ -825,6 +829,11 @@ public class IoTDBRpcDataSet {
 
   public List<String> getColumnNameList() {
     return columnNameList;
+  }
+
+  /** A successful close cannot undo a transport failure while fetching results. */
+  public boolean hasFailed() {
+    return failed;
   }
 
   public boolean isClosed() {
