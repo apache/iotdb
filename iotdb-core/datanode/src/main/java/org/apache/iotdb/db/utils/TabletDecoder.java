@@ -34,6 +34,7 @@ import org.apache.tsfile.utils.Pair;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -156,6 +157,12 @@ public class TabletDecoder {
     return result;
   }
 
+  private long[] binaryColumnSizes;
+
+  public long[] getBinaryColumnSizes() {
+    return binaryColumnSizes;
+  }
+
   public Pair<Object[], ByteBuffer> decodeValues(ByteBuffer buffer) {
     int compressedSize = buffer.remaining();
     ByteBuffer uncompressed = uncompress(buffer);
@@ -166,10 +173,14 @@ public class TabletDecoder {
     long startDecodeTime = System.nanoTime();
     Object[] columns;
     if (allValueColumnsPlain) {
+      long[] sizes = new long[dataTypes.length];
+      Arrays.fill(sizes, -1L);
       columns =
           QueryDataSetUtils.readTabletValuesFromBuffer(
-              uncompressed, dataTypes, dataTypes.length, rowSize, decodedSizeBudget);
+              uncompressed, dataTypes, dataTypes.length, rowSize, decodedSizeBudget, sizes);
+      binaryColumnSizes = sizes;
     } else {
+      binaryColumnSizes = null;
       decodedSizeBudget.consumeDecodedAllocation(
           QueryDataSetUtils.getTabletValuesArrayAllocationSize(dataTypes.length));
       columns = new Object[dataTypes.length];

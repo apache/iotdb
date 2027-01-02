@@ -505,6 +505,7 @@ public class LogicalPlanVisitor extends StatementVisitor<PlanNode, MPPQueryConte
             insertTabletStatement.getColumns(),
             insertTabletStatement.getRowCount());
     insertNode.setFailedMeasurementNumber(insertTabletStatement.getFailedMeasurementNumber());
+    insertNode.setBinaryColumnSizes(insertTabletStatement.getBinaryColumnSizes());
     return insertNode;
   }
 
@@ -839,6 +840,7 @@ public class LogicalPlanVisitor extends StatementVisitor<PlanNode, MPPQueryConte
               insertTabletStatement.getRowCount());
       insertTabletNode.setFailedMeasurementNumber(
           insertTabletStatement.getFailedMeasurementNumber());
+      insertTabletNode.setBinaryColumnSizes(insertTabletStatement.getBinaryColumnSizes());
       insertMultiTabletsNode.addInsertTabletNode(insertTabletNode, i);
     }
     return insertMultiTabletsNode;

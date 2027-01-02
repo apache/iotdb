@@ -38,12 +38,16 @@ import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.PublicBAOS;
+import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -477,9 +481,9 @@ public class QueryDataSetUtils {
       decodedSizeBudget.consumeDecodedAllocation(getArrayAllocationSize(size, Long.BYTES));
     }
     long[] times = new long[size];
-    for (int i = 0; i < size; i++) {
-      times[i] = buffer.getLong();
-    }
+    int start = buffer.position();
+    buffer.asLongBuffer().get(times);
+    buffer.position(start + size * Long.BYTES);
     return times;
   }
 
@@ -584,6 +588,21 @@ public class QueryDataSetUtils {
       int columns,
       int size,
       DecodedSizeBudget decodedSizeBudget) {
+    return readTabletValuesFromBuffer(buffer, types, columns, size, decodedSizeBudget, null);
+  }
+
+  /**
+   * Decodes tablet values and, when {@code binaryColumnSizes} is non-null and the finite budget
+   * path is taken, records the retained size of every non-empty Binary cell in that array. The
+   * caller can then reuse the result instead of walking the decoded binary columns again.
+   */
+  public static Object[] readTabletValuesFromBuffer(
+      ByteBuffer buffer,
+      TSDataType[] types,
+      int columns,
+      int size,
+      DecodedSizeBudget decodedSizeBudget,
+      long[] binaryColumnSizes) {
     if (columns != types.length) {
       throw new IllegalArgumentException(
           String.format(
@@ -594,10 +613,13 @@ public class QueryDataSetUtils {
     validateRowCount(size, Integer.MAX_VALUE);
 
     if (decodedSizeBudget.maximumSize != Long.MAX_VALUE) {
+      if (isFixedWidthTablet(types)) {
+        return readFixedWidthTabletValuesFromBuffer(buffer, types, size, decodedSizeBudget);
+      }
       // RPC requests have a finite budget, so validate and account for each column before its
       // values are allocated. The unlimited overload validates the whole buffer before decoding.
       return readTabletValuesFromBufferWithIncrementalValidation(
-          buffer, types, columns, size, decodedSizeBudget);
+          buffer, types, columns, size, decodedSizeBudget, binaryColumnSizes);
     }
 
     long allocationSize = getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE);
@@ -622,10 +644,37 @@ public class QueryDataSetUtils {
 
     Object[] values = new Object[columns];
     for (int i = 0; i < columns; i++) {
-      values[i] =
-          TypeServices.StorageEngine.RAW_ARRAY_BYTE_BUFFER_DESERIALIZER_SERVICE
-              .call(Type.fromTsDataType(types[i]))
-              .apply(buffer, size);
+      values[i] = readFixedWidthValues(buffer, types[i], size);
+    }
+    return values;
+  }
+
+  private static boolean isFixedWidthTablet(TSDataType[] types) {
+    for (TSDataType type : types) {
+      switch (type) {
+        case BOOLEAN, INT32, INT64, FLOAT, DOUBLE, DATE, TIMESTAMP:
+          break;
+        default:
+          return false;
+      }
+    }
+    return true;
+  }
+
+  private static Object[] readFixedWidthTabletValuesFromBuffer(
+      ByteBuffer buffer, TSDataType[] types, int size, DecodedSizeBudget decodedSizeBudget) {
+    int columns = types.length;
+    long allocationSize = getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE);
+    long bufferSize = 0L;
+    for (TSDataType type : types) {
+      allocationSize += getTabletColumnArrayAllocationSize(type, size);
+      bufferSize += (long) size * getMinimumBytesPerValue(type);
+    }
+    validateBufferSize(bufferSize, buffer.remaining());
+    decodedSizeBudget.consumeDecodedAllocation(allocationSize);
+    Object[] values = new Object[columns];
+    for (int i = 0; i < columns; i++) {
+      values[i] = readFixedWidthValues(buffer, types[i], size);
     }
     return values;
   }
@@ -635,43 +684,217 @@ public class QueryDataSetUtils {
       TSDataType[] types,
       int columns,
       int size,
-      DecodedSizeBudget decodedSizeBudget) {
+      DecodedSizeBudget decodedSizeBudget,
+      long[] binaryColumnSizes) {
     decodedSizeBudget.consumeDecodedAllocation(
         getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE));
     Object[] values = new Object[columns];
     for (int columnIndex = 0; columnIndex < columns; columnIndex++) {
       TSDataType type = types[columnIndex];
       if (type.isBinary()) {
-        values[columnIndex] = readBinaryValuesFromBuffer(buffer, type, size, decodedSizeBudget);
+        values[columnIndex] =
+            readBinaryValuesFromBuffer(
+                buffer, type, size, decodedSizeBudget, binaryColumnSizes, columnIndex);
       } else {
         long allocationSize = getTabletColumnArrayAllocationSize(type, size);
         validateBufferSize((long) size * getMinimumBytesPerValue(type), buffer.remaining());
         decodedSizeBudget.consumeDecodedAllocation(allocationSize);
-        values[columnIndex] =
-            TypeServices.StorageEngine.RAW_ARRAY_BYTE_BUFFER_DESERIALIZER_SERVICE
-                .call(Type.fromTsDataType(type))
-                .apply(buffer, size);
+        values[columnIndex] = readFixedWidthValues(buffer, type, size);
       }
     }
     return values;
   }
 
+  private static final VarHandle BIG_ENDIAN_INT =
+      MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+  private static final VarHandle BIG_ENDIAN_LONG =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
+  private static final byte[] EMPTY_BINARY = new byte[0];
+
+  private static long binaryValueSize(int length) {
+    return RamUsageEstimator.NUM_BYTES_OBJECT_HEADER
+        + RamUsageEstimator.alignObjectSize(
+            RamUsageEstimator.NUM_BYTES_ARRAY_HEADER + (long) length);
+  }
+
+  private static Object readFixedWidthValues(ByteBuffer buffer, TSDataType type, int size) {
+    int start = buffer.position();
+    switch (type) {
+      case INT32:
+      case DATE:
+        {
+          int[] values = new int[size];
+          buffer.asIntBuffer().get(values);
+          buffer.position(start + size * Integer.BYTES);
+          return values;
+        }
+      case INT64:
+      case TIMESTAMP:
+        {
+          long[] values = new long[size];
+          buffer.asLongBuffer().get(values);
+          buffer.position(start + size * Long.BYTES);
+          return values;
+        }
+      case FLOAT:
+        {
+          float[] values = new float[size];
+          buffer.asFloatBuffer().get(values);
+          buffer.position(start + size * Float.BYTES);
+          return values;
+        }
+      case DOUBLE:
+        {
+          double[] values = new double[size];
+          buffer.asDoubleBuffer().get(values);
+          buffer.position(start + size * Double.BYTES);
+          return values;
+        }
+      case BOOLEAN:
+        {
+          boolean[] values = new boolean[size];
+          if (buffer.hasArray()) {
+            byte[] source = buffer.array();
+            int offset = buffer.arrayOffset() + start;
+            for (int i = 0; i < size; i++) {
+              values[i] = source[offset + i] == 1;
+            }
+          } else {
+            for (int i = 0; i < size; i++) {
+              values[i] = buffer.get() == 1;
+            }
+          }
+          buffer.position(start + size);
+          return values;
+        }
+      default:
+        return TypeServices.StorageEngine.RAW_ARRAY_BYTE_BUFFER_DESERIALIZER_SERVICE
+            .call(Type.fromTsDataType(type))
+            .apply(buffer, size);
+    }
+  }
+
   static Binary[] readBinaryValuesFromBuffer(
       ByteBuffer buffer, TSDataType type, int size, DecodedSizeBudget decodedSizeBudget) {
+    return readBinaryValuesFromBuffer(buffer, type, size, decodedSizeBudget, null, -1);
+  }
+
+  static Binary[] readBinaryValuesFromBuffer(
+      ByteBuffer buffer,
+      TSDataType type,
+      int size,
+      DecodedSizeBudget decodedSizeBudget,
+      long[] binaryColumnSizes,
+      int columnIndex) {
     // Charge each copied value before allocating it to avoid scanning binary payloads twice.
     long allocationSize =
         getTabletColumnArrayAllocationSize(type, size)
             + (long) size * (BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE);
     decodedSizeBudget.consumeDecodedAllocation(allocationSize);
     Binary[] values = new Binary[size];
+    boolean collectBinaryCost = binaryColumnSizes != null;
+    long binaryCost = 0L;
+    // Keep both budgets local: each value otherwise re-reads them and pays a bounds check helper
+    // call for the length and for the payload. The running charge is committed once per column
+    // or as soon as it would exceed the remaining budget, which reports the same failure.
+    int remaining = buffer.remaining();
+    long budgetRemaining = decodedSizeBudget.remainingDecodedAllocation();
+    // The decoded payload of the column is bounded by the bytes left in the buffer. When the
+    // remaining buffer fits the budget, the per-value charge cannot fail, so the whole column can
+    // be read from the backing array and charged once. This keeps the hot loop to an int load, an
+    // allocation and a copy.
+    if (buffer.hasArray() && remaining <= budgetRemaining) {
+      byte[] source = buffer.array();
+      int base = buffer.arrayOffset() + buffer.position();
+      int position = base;
+      int end = base + remaining;
+      for (int rowIndex = 0; rowIndex < size; rowIndex++) {
+        if (end - position < Integer.BYTES) {
+          validateBufferSize(Integer.BYTES, end - position);
+        }
+        int binarySize = (int) BIG_ENDIAN_INT.get(source, position);
+        position += Integer.BYTES;
+        if (binarySize < 0 || binarySize > end - position) {
+          validateBufferSize(binarySize, end - position);
+        }
+        if (binarySize == 0) {
+          values[rowIndex] = Binary.EMPTY_VALUE;
+        } else if (binarySize == 16) {
+          byte[] binaryValue = new byte[16];
+          long first = (long) BIG_ENDIAN_LONG.get(source, position);
+          long second = (long) BIG_ENDIAN_LONG.get(source, position + Long.BYTES);
+          BIG_ENDIAN_LONG.set(binaryValue, 0, first);
+          BIG_ENDIAN_LONG.set(binaryValue, Long.BYTES, second);
+          position += 16;
+          values[rowIndex] = new Binary(binaryValue);
+          if (collectBinaryCost) {
+            binaryCost += binaryValueSize(16);
+          }
+        } else if (binarySize == 8) {
+          long value = (long) BIG_ENDIAN_LONG.get(source, position);
+          byte[] binaryValue = new byte[8];
+          BIG_ENDIAN_LONG.set(binaryValue, 0, value);
+          position += 8;
+          values[rowIndex] = new Binary(binaryValue);
+          if (collectBinaryCost) {
+            binaryCost += binaryValueSize(8);
+          }
+        } else if (binarySize == 4) {
+          int value = (int) BIG_ENDIAN_INT.get(source, position);
+          byte[] binaryValue = new byte[4];
+          BIG_ENDIAN_INT.set(binaryValue, 0, value);
+          position += 4;
+          values[rowIndex] = new Binary(binaryValue);
+          if (collectBinaryCost) {
+            binaryCost += binaryValueSize(4);
+          }
+        } else {
+          byte[] binaryValue = new byte[binarySize];
+          System.arraycopy(source, position, binaryValue, 0, binarySize);
+          position += binarySize;
+          values[rowIndex] = new Binary(binaryValue);
+          if (collectBinaryCost) {
+            binaryCost += binaryValueSize(binarySize);
+          }
+        }
+      }
+      int consumed = position - base;
+      buffer.position(buffer.position() + consumed);
+      decodedSizeBudget.consumeDecodedAllocation(consumed - (long) size * Integer.BYTES);
+      if (collectBinaryCost) {
+        binaryColumnSizes[columnIndex] = binaryCost;
+      }
+      return values;
+    }
+    long charged = 0;
     for (int rowIndex = 0; rowIndex < size; rowIndex++) {
-      validateBufferSize(Integer.BYTES, buffer.remaining());
+      if (remaining < Integer.BYTES) {
+        validateBufferSize(Integer.BYTES, remaining);
+      }
       int binarySize = buffer.getInt();
-      validateBufferSize(binarySize, buffer.remaining());
-      decodedSizeBudget.consumeDecodedAllocation(binarySize);
-      byte[] binaryValue = new byte[binarySize];
-      buffer.get(binaryValue);
-      values[rowIndex] = new Binary(binaryValue);
+      remaining -= Integer.BYTES;
+      if (binarySize < 0 || binarySize > remaining) {
+        validateBufferSize(binarySize, remaining);
+      }
+      remaining -= binarySize;
+      charged += binarySize;
+      if (charged > budgetRemaining) {
+        decodedSizeBudget.consumeDecodedAllocation(charged);
+      }
+      if (binarySize == 0) {
+        values[rowIndex] = Binary.EMPTY_VALUE;
+      } else {
+        byte[] binaryValue = new byte[binarySize];
+        buffer.get(binaryValue);
+        values[rowIndex] = new Binary(binaryValue);
+        if (collectBinaryCost) {
+          binaryCost += binaryValueSize(binarySize);
+        }
+      }
+    }
+    decodedSizeBudget.consumeDecodedAllocation(charged);
+    if (collectBinaryCost) {
+      binaryColumnSizes[columnIndex] = binaryCost;
     }
     return values;
   }
@@ -766,6 +989,10 @@ public class QueryDataSetUtils {
 
     public long getRemainingSize() {
       return maximumSize - Math.max(uncompressedBufferSize, decodedAllocationSize);
+    }
+
+    long remainingDecodedAllocation() {
+      return maximumSize - decodedAllocationSize;
     }
 
     public void consumeUncompressedBuffer(long size) {

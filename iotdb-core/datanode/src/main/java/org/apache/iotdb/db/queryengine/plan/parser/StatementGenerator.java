@@ -387,6 +387,7 @@ public class StatementGenerator {
             .orElse(null));
 
     insertStatement.setRowCount(insertTabletReq.size);
+    insertStatement.setBinaryColumnSizes(tabletDecoder.getBinaryColumnSizes());
 
     insertStatement.setAligned(insertTabletReq.isAligned);
     insertStatement.setWriteToTable(insertTabletReq.isWriteToTable());
