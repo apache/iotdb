@@ -197,6 +197,7 @@ public class Session implements ISession {
   private static final double CONVERT_THRESHOLD = 0.5;
   private static final double SAMPLE_PROPORTION = 0.05;
   private static final int MIN_RECORDS_SIZE = 40;
+
   private static final String UNSPECIFIED_DATABASE_KEY = "";
 
   @SuppressWarnings("squid:S3077") // Non-primitive fields should not be "volatile"
@@ -3540,45 +3541,47 @@ public class Session implements ISession {
     boolean trulyEnableRpcCompression =
         enableIoTDBRpcCompression && filtered.getRowSize() >= tabletCompressionMinRowSize;
 
-    List<Byte> encodingTypes;
+    TabletEncoder encoder;
     if (trulyEnableRpcCompression) {
-      encodingTypes = new ArrayList<>(filtered.getSchemas().size() + 1);
-      encodingTypes.add(
+      List<Byte> encodingTypes = new ArrayList<>(filtered.getSchemas().size() + 1);
+      List<TSEncoding> encodings = new ArrayList<>(filtered.getSchemas().size() + 1);
+      Byte timeEncoding =
           this.columnEncodersMap
               .getOrDefault(
                   TSDataType.INT64,
                   TSEncoding.valueOf(TSFileDescriptor.getInstance().getConfig().getTimeEncoder()))
-              .serialize());
+              .serialize();
+      encodingTypes.add(timeEncoding);
+      encodings.add(TSEncoding.deserialize(timeEncoding));
       for (IMeasurementSchema measurementSchema : filtered.getSchemas()) {
         if (measurementSchema.getMeasurementName() == null) {
           throw new IllegalArgumentException(SessionMessages.MEASUREMENT_NON_NULL);
         }
-        encodingTypes.add(
+        Byte encoding =
             this.columnEncodersMap
                 .getOrDefault(
                     measurementSchema.getType(),
                     TSFileDescriptor.getInstance()
                         .getConfig()
                         .getValueEncoder(measurementSchema.getType()))
-                .serialize());
+                .serialize();
+        encodingTypes.add(encoding);
+        encodings.add(TSEncoding.deserialize(encoding));
       }
-    } else {
-      encodingTypes =
-          Collections.nCopies(filtered.getSchemas().size() + 1, TSEncoding.PLAIN.serialize());
-    }
-
-    TabletEncoder encoder =
-        new TabletEncoder(
-            trulyEnableRpcCompression ? this.compressionType : CompressionType.UNCOMPRESSED,
-            encodingTypes.stream().map(TSEncoding::deserialize).collect(Collectors.toList()));
-
-    request.setIsCompressed(trulyEnableRpcCompression);
-    if (trulyEnableRpcCompression) {
+      encoder = new TabletEncoder(this.compressionType, encodings);
       request.setCompressType(compressionType.serialize());
       request.setEncodingTypes(encodingTypes);
+    } else {
+      encoder = TabletEncoder.PLAIN_UNCOMPRESSED;
     }
-    request.setTimestamps(encoder.encodeTime(filtered));
-    request.setValues(encoder.encodeValues(filtered));
+
+    request.setIsCompressed(trulyEnableRpcCompression);
+    // The generated binary setters deep-copy the buffer. The request is serialized on this
+    // thread before the value buffer can be reused, and the bytes are not mutated afterwards, so
+    // hand the buffers over directly instead of copying up to a megabyte per tablet.
+    int timeBytes = filtered.getRowSize() * Long.BYTES;
+    request.timestamps = encoder.encodeTime(filtered, ByteBuffer.allocate(timeBytes));
+    request.values = encoder.encodeValues(filtered);
 
     request.setSize(filtered.getRowSize());
     return request;
@@ -5073,6 +5076,7 @@ public class Session implements ISession {
       this.thriftMaxReusableBufferSize = thriftMaxReusableBufferSize;
       return this;
     }
+
 
     public Builder enableRedirection(boolean enableRedirection) {
       this.enableRedirection = enableRedirection;
