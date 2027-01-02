@@ -206,21 +206,31 @@ public class IoTDBJDBCDataSetTest {
     Column variant = builder.build();
     Type variantType = Type.fromTsDataType(TSDataType.VARIANT);
 
-    // INT32 row is not decoded as an OBJECT file reference
-    Assert.assertEquals(8, readRpcObjectAt(variantType, variant, 0, 1_000));
+    // INT32 row returns the raw typed value, not a decoded OBJECT file reference
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(TSDataType.INT32, 8),
+        readRpcObjectAt(variantType, variant, 0, 1_000));
     Assert.assertEquals("8", readRpcStringAt(variantType, variant, 0));
-    // TEXT row is returned as text, not parsed as an OBJECT header
-    Assert.assertEquals("abcdefgh", readRpcObjectAt(variantType, variant, 1, 1_000));
+    // TEXT row returns the raw typed value, not parsed as an OBJECT header
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(
+            TSDataType.TEXT, new Binary("abcdefgh", TSFileConfig.STRING_CHARSET)),
+        readRpcObjectAt(variantType, variant, 1, 1_000));
     Assert.assertEquals("abcdefgh", readRpcStringAt(variantType, variant, 1));
-    Assert.assertEquals(42L, readRpcObjectAt(variantType, variant, 2, 1_000));
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(TSDataType.INT64, 42L),
+        readRpcObjectAt(variantType, variant, 2, 1_000));
     Assert.assertEquals("42", readRpcStringAt(variantType, variant, 2));
-    Assert.assertEquals(1.5, readRpcObjectAt(variantType, variant, 3, 1_000));
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(TSDataType.DOUBLE, 1.5),
+        readRpcObjectAt(variantType, variant, 3, 1_000));
     Assert.assertEquals("1.5", readRpcStringAt(variantType, variant, 3));
     Assert.assertEquals(
-        RpcUtils.convertToTimestamp(1_234_567, 1_000_000),
+        TsPrimitiveType.getByType(TSDataType.TIMESTAMP, 1_234_567L),
         readRpcObjectAt(variantType, variant, 4, 1_000_000));
     Assert.assertEquals(
-        DateUtils.formatDate(20240801), readRpcObjectAt(variantType, variant, 5, 1_000));
+        TsPrimitiveType.getByType(TSDataType.DATE, 20240801),
+        readRpcObjectAt(variantType, variant, 5, 1_000));
     Assert.assertEquals(DateUtils.formatDate(20240801), readRpcStringAt(variantType, variant, 5));
   }
 
@@ -231,7 +241,9 @@ public class IoTDBJDBCDataSetTest {
     Column wrapped = new RunLengthEncodedColumn(single, 3);
     Type variantType = Type.fromTsDataType(TSDataType.VARIANT);
 
-    Assert.assertEquals(8, readRpcObjectAt(variantType, wrapped, 2, 1_000));
+    Assert.assertEquals(
+        TsPrimitiveType.getByType(TSDataType.INT32, 8),
+        readRpcObjectAt(variantType, wrapped, 2, 1_000));
     Assert.assertEquals("8", readRpcStringAt(variantType, wrapped, 2));
   }
 
